@@ -24,10 +24,6 @@
       background-size: contain;
       background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M18 6h31v12H18a6 6 0 0 1 0-12z' fill='%2316a34a' stroke='%23111827' stroke-width='2.4' stroke-linejoin='round'/%3E%3Cpath d='M24 8.5h24v7H24c-3 0-3-7 0-7z' fill='%23ffffff'/%3E%3Cline x1='25' y1='12' x2='47' y2='12' stroke='%23cbd5e1' stroke-width='1.2'/%3E%3Cpath d='M20 18h34v11H20a5.5 5.5 0 0 1 0-11z' fill='%23eab308' stroke='%23111827' stroke-width='2.4' stroke-linejoin='round'/%3E%3Cpath d='M26 20.5h27v6H26c-2.5 0-2.5-6 0-6z' fill='%23fef3c7'/%3E%3Cline x1='27' y1='23.5' x2='52' y2='23.5' stroke='%23fde68a' stroke-width='1.2'/%3E%3Cpath d='M16 29h34v12H16a6 6 0 0 1 0-12z' fill='%232563eb' stroke='%23111827' stroke-width='2.4' stroke-linejoin='round'/%3E%3Cpath d='M22 31.5h27v7H22c-3 0-3-7 0-7z' fill='%23f8fafc'/%3E%3Cline x1='23' y1='35' x2='48' y2='35' stroke='%23cbd5e1' stroke-width='1.2'/%3E%3Cpath d='M15 41h41v16H15a8 8 0 0 1 0-16z' fill='%23ea580c' stroke='%23111827' stroke-width='2.4' stroke-linejoin='round'/%3E%3Cpath d='M23 44h32v10H23c-3.5 0-3.5-10 0-10z' fill='%23ffffff'/%3E%3Cline x1='24' y1='49' x2='54' y2='49' stroke='%23e2e8f0' stroke-width='1.4'/%3E%3C/svg%3E");
     }
-    .cute-book-watermark {
-      filter: brightness(0) invert(1);
-      opacity: 0.16;
-    }
     @page {
       size: A4 portrait;
       margin: 12mm 6mm 8mm 6mm;
