@@ -114,9 +114,7 @@
         if (db.currentUser?.role === 'reader') {
           const cred = getSavedReaderCred();
           const { data: res, error } = await supabaseClient.rpc('reader_renew_borrow', {
-            p_reader_id: db.currentUser.id,
-            p_password_hash: cred?.passHash || '',
-            p_plain_is_default: Boolean(cred?.isDefaultInput),
+            p_session_token: cred?.sessionToken || '',
             p_borrow_id: borrowId
           });
           if (error || !res || !res.success) {

@@ -269,13 +269,15 @@
       const todayStr = new Date().toISOString().split('T')[0];
       const actorName = db.currentUser ? `${db.currentUser.fullName} (${db.currentUser.username || 'Admin'})` : 'Thủ thư';
       if (isCloudConnected && supabaseClient) {
-        const { data: res, error } = await supabaseClient.rpc('return_book_atomic', { p_borrow_id: ticket.id });
+        const { data: res, error } = await supabaseClient.rpc('return_book_atomic', {
+          p_borrow_id: ticket.id,
+          p_actor_name: actorName
+        });
         if (error || !res?.success) {
           playScannerBeep('error');
           showToast(error?.message || 'Lỗi trả sách trên Cloud!');
           return false;
         }
-        await supabaseClient.from('borrows').update({ returned_by_name: actorName }).eq('id', ticket.id);
       }
       ticket.status = 'returned';
       ticket.returnDate = todayStr;
@@ -407,7 +409,7 @@
           p_return_date: null,
           p_status: 'borrowing',
           p_school_year: activeYear,
-          p_ticket_code: 'POS-' + Math.floor(1000 + Math.random() * 9000),
+          p_ticket_code: 'POS',
           p_processed_by_name: actorName
         });
         if (error || !res?.success) {

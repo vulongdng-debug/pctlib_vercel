@@ -59,12 +59,14 @@
       if (!b) return;
       const actorName = db.currentUser ? `${db.currentUser.fullName} (${db.currentUser.username || 'Admin'})` : 'Thủ thư';
       if (isCloudConnected && supabaseClient) {
-        const { data: res, error } = await supabaseClient.rpc('return_book_atomic', { p_borrow_id: id });
+        const { data: res, error } = await supabaseClient.rpc('return_book_atomic', {
+          p_borrow_id: id,
+          p_actor_name: actorName
+        });
         if (error || !res || !res.success) {
           showNoticeModal('Lỗi trả sách', res?.error || error?.message || 'Không thể nhận trả sách trên Cloud!');
           return;
         }
-        await supabaseClient.from('borrows').update({ returned_by_name: actorName }).eq('id', id);
       }
       b.status = 'returned';
       b.returnDate = new Date().toISOString().split('T')[0];

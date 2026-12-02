@@ -10,6 +10,7 @@
       document.getElementById('secAdminCurrentPass').value = '';
       document.getElementById('secAdminNewPass').value = '';
       updateSecurityModalUI();
+      refreshSupabaseMfaUI();
       document.getElementById('securityCenterModal').classList.remove('hidden');
     }
 
@@ -409,8 +410,145 @@
         try { await supabaseClient.auth.signOut(); } catch (e) {}
         pendingSupaStaffAuth = null;
       }
+      const emailBox = document.getElementById('admin2faTargetEmailInput')?.closest('div')?.parentElement;
+      if (emailBox) emailBox.classList.remove('hidden');
       stopAdmin2FATimer();
       switchAuthTab('login');
+    }
+
+    function initiateSupabaseMfaStep(factorId) {
+      pendingAdmin2FA = {
+        mode: 'supabase_totp',
+        factorId,
+        expiresAt: Date.now() + 5 * 60 * 1000,
+        attemptsLeft: 5
+      };
+
+      document.getElementById('loginForm')?.classList.add('hidden');
+      document.getElementById('registerForm')?.classList.add('hidden');
+      document.getElementById('admin2faForm')?.classList.remove('hidden');
+
+      const emailBox = document.getElementById('admin2faTargetEmailInput')?.closest('div')?.parentElement;
+      if (emailBox) emailBox.classList.add('hidden');
+
+      document.getElementById('admin2faCodeInput').value = '';
+      document.getElementById('admin2faAttemptsLabel').textContent = 'Còn 5 lần thử';
+      document.getElementById('admin2faTimerBadge').textContent = 'AAL2 TOTP';
+
+      const statusText = document.getElementById('admin2faEmailStatusText');
+      if (statusText) {
+        statusText.innerHTML = `<span class="text-indigo-800 font-semibold">🔐 Xác thực Supabase MFA (Chuẩn AAL2):</span> Mở ứng dụng <strong>Google Authenticator / Authy</strong> và nhập mã 6 chữ số để nâng cấp phiên Quản trị trưởng.`;
+      }
+      setTimeout(() => document.getElementById('admin2faCodeInput')?.focus(), 80);
+    }
+
+    let pendingMfaEnrollFactorId = null;
+
+    async function refreshSupabaseMfaUI() {
+      const badge = document.getElementById('secMfaTotpBadge');
+      const btnEnroll = document.getElementById('btnStartMfaEnroll');
+      const btnUnenroll = document.getElementById('btnDisableMfaTotp');
+      const enrollBox = document.getElementById('secMfaEnrollBox');
+      if (!badge || !supabaseClient || !isCloudConnected) return;
+
+      try {
+        const { data: factors } = await supabaseClient.auth.mfa.listFactors();
+        const verified = (factors?.totp || []).find(f => f.status === 'verified');
+        if (verified) {
+          badge.className = 'font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200';
+          badge.textContent = 'Đang BẬT (Chuẩn AAL2)';
+          if (btnEnroll) btnEnroll.classList.add('hidden');
+          if (btnUnenroll) {
+            btnUnenroll.classList.remove('hidden');
+            btnUnenroll.dataset.factorId = verified.id;
+          }
+          if (enrollBox) enrollBox.classList.add('hidden');
+        } else {
+          badge.className = 'font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200';
+          badge.textContent = 'Chưa bật (Khuyến nghị)';
+          if (btnEnroll) btnEnroll.classList.remove('hidden');
+          if (btnUnenroll) btnUnenroll.classList.add('hidden');
+        }
+      } catch (err) {
+        badge.textContent = 'Không khả dụng';
+      }
+    }
+
+    async function startSupabaseMfaEnroll() {
+      if (!supabaseClient || !isCloudConnected) {
+        showNoticeModal('Yêu cầu Cloud', 'Tính năng MFA TOTP chỉ hoạt động khi kết nối Supabase Cloud!');
+        return;
+      }
+      try {
+        // Dọn các factor unverified cũ nếu có
+        const { data: existing } = await supabaseClient.auth.mfa.listFactors();
+        for (const f of (existing?.totp || [])) {
+          if (f.status !== 'verified') {
+            await supabaseClient.auth.mfa.unenroll({ factorId: f.id }).catch(() => {});
+          }
+        }
+        const { data, error } = await supabaseClient.auth.mfa.enroll({
+          factorType: 'totp',
+          friendlyName: 'SmartLib Super Admin'
+        });
+        if (error || !data) {
+          showNoticeModal('Lỗi bật MFA', error?.message || 'Không thể khởi tạo mã QR TOTP!');
+          return;
+        }
+        pendingMfaEnrollFactorId = data.id;
+        const qrImg = document.getElementById('secMfaQrImg');
+        const secretEl = document.getElementById('secMfaSecretText');
+        const enrollBox = document.getElementById('secMfaEnrollBox');
+        if (qrImg) qrImg.src = data.totp.qr_code;
+        if (secretEl) secretEl.textContent = data.totp.secret;
+        if (enrollBox) enrollBox.classList.remove('hidden');
+        document.getElementById('secMfaVerifyCodeInput').value = '';
+        document.getElementById('secMfaVerifyCodeInput')?.focus();
+      } catch (err) {
+        showNoticeModal('Lỗi bật MFA', err.message || 'Không thể khởi tạo MFA TOTP!');
+      }
+    }
+
+    async function confirmSupabaseMfaEnroll() {
+      const code = (document.getElementById('secMfaVerifyCodeInput')?.value || '').trim();
+      if (!pendingMfaEnrollFactorId || code.length !== 6) {
+        showNoticeModal('Thiếu mã xác nhận', 'Vui lòng nhập đủ 6 chữ số từ ứng dụng Google Authenticator!');
+        return;
+      }
+      try {
+        const { error } = await supabaseClient.auth.mfa.challengeAndVerify({
+          factorId: pendingMfaEnrollFactorId,
+          code
+        });
+        if (error) {
+          showNoticeModal('Mã không hợp lệ', error.message || 'Mã TOTP 6 số không đúng, vui lòng thử lại!');
+          return;
+        }
+        pendingMfaEnrollFactorId = null;
+        document.getElementById('secMfaEnrollBox')?.classList.add('hidden');
+        await refreshSupabaseMfaUI();
+        showToast('🎉 Đã kích hoạt Supabase MFA TOTP (Chuẩn AAL2) thành công!');
+      } catch (err) {
+        showNoticeModal('Lỗi xác nhận MFA', err.message || 'Không thể xác nhận mã TOTP!');
+      }
+    }
+
+    async function disableSupabaseMfaTotp() {
+      const factorId = document.getElementById('btnDisableMfaTotp')?.dataset?.factorId;
+      if (!factorId || !supabaseClient) return;
+      openCustomConfirmDialog(
+        'Tắt xác thực MFA TOTP (AAL2)',
+        'Bạn có chắc chắn muốn tắt MFA Google Authenticator cho tài khoản Quản trị trưởng?',
+        async () => {
+          const { error } = await supabaseClient.auth.mfa.unenroll({ factorId });
+          if (error) {
+            showNoticeModal('Không thể tắt MFA', error.message || 'Lỗi hủy liên kết MFA!');
+            return;
+          }
+          await refreshSupabaseMfaUI();
+          showToast('Đã tắt MFA TOTP cho tài khoản Quản trị trưởng.');
+        }
+      );
     }
 
     async function handleAdmin2FASubmit(e) {
@@ -421,15 +559,44 @@
         return;
       }
 
-      if (Date.now() > pendingAdmin2FA.expiresAt) {
-        playScannerBeep('error');
-        showNoticeModal('Mã OTP đã hết hạn', 'Mã xác thực OTP đã quá thời hạn 5 phút. Vui lòng bấm "Gửi lại mã" để nhận mã mới!');
+      const enteredCode = (document.getElementById('admin2faCodeInput')?.value || '').trim();
+      if (enteredCode.length !== 6) {
+        showNoticeModal('Thiếu chữ số', 'Vui lòng nhập đủ 6 chữ số của mã xác thực!');
         return;
       }
 
-      const enteredCode = (document.getElementById('admin2faCodeInput')?.value || '').trim();
-      if (enteredCode.length !== 6) {
-        showNoticeModal('Thiếu chữ số', 'Vui lòng nhập đủ 6 chữ số của mã xác thực OTP!');
+      // Nhánh chuẩn Supabase Native MFA TOTP (nâng cấp JWT từ aal1 -> aal2 ngay trên server)
+      if (pendingAdmin2FA.mode === 'supabase_totp' && pendingSupaStaffAuth?.mfaFactorId && supabaseClient) {
+        const { error: mfaErr } = await supabaseClient.auth.mfa.challengeAndVerify({
+          factorId: pendingSupaStaffAuth.mfaFactorId,
+          code: enteredCode
+        });
+        if (mfaErr) {
+          pendingAdmin2FA.attemptsLeft -= 1;
+          playScannerBeep('error');
+          const attemptsEl = document.getElementById('admin2faAttemptsLabel');
+          if (attemptsEl) attemptsEl.textContent = `Còn ${pendingAdmin2FA.attemptsLeft} lần thử`;
+          if (pendingAdmin2FA.attemptsLeft <= 0) {
+            await cancelAdmin2FAStep();
+            showNoticeModal('Khóa phiên xác thực', 'Nhập sai mã Authenticator quá 5 lần. Phiên đăng nhập đã bị hủy!');
+            return;
+          }
+          showNoticeModal('Mã Authenticator không đúng', 'Mã 6 chữ số không chính xác hoặc đã đổi chu kỳ 30 giây. Vui lòng thử lại!');
+          return;
+        }
+        const { authUser, staffRow } = pendingSupaStaffAuth;
+        pendingAdmin2FA = null;
+        pendingSupaStaffAuth = null;
+        const emailBox = document.getElementById('admin2faTargetEmailInput')?.closest('div')?.parentElement;
+        if (emailBox) emailBox.classList.remove('hidden');
+        playScannerBeep('success');
+        await finalizeSupaAdminLogin(authUser, staffRow);
+        return;
+      }
+
+      if (Date.now() > pendingAdmin2FA.expiresAt) {
+        playScannerBeep('error');
+        showNoticeModal('Mã OTP đã hết hạn', 'Mã xác thực OTP đã quá thời hạn 5 phút. Vui lòng bấm "Gửi lại mã" để nhận mã mới!');
         return;
       }
 

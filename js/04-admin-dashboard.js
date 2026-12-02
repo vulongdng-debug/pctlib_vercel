@@ -681,7 +681,7 @@
               <div class="flex items-center justify-between gap-2">
                 <div>
                   <span class="font-mono text-[11px] font-semibold text-slate-600 flex items-center gap-1">
-                    <i class="ph-fill ph-shield-check text-emerald-600"></i> ${isDefaultReaderPassword(u.password) ? 'SHA-256 (123456)' : 'SHA-256 (Đã ẩn)'}
+                    <i class="ph-fill ph-shield-check text-emerald-600"></i> ${isDefaultReaderPassword(u.password) ? 'Mặc định (123456)' : 'bcrypt (Đã bảo vệ)'}
                   </span>
                   ${isDefaultReaderPassword(u.password)
                     ? `<span class="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-100 text-slate-500 uppercase">MK Mặc định</span>`

@@ -310,20 +310,19 @@ function deleteBook(id) {
             const merged = {
               ...oldUser,
               ...payload,
-              password: keepOldPass ? oldUser.password : hashPassword(payload.password)
+              password: keepOldPass ? '********' : payload.password
             };
-            const { data, error } = await supabaseClient.from('readers').update(mapReaderToDB(merged)).eq('id', Number(id)).select().single();
+            const { data, error } = await supabaseClient.from('readers').update(mapReaderToDB(merged)).eq('id', Number(id)).select(SAFE_READER_COLUMNS).single();
             if (error) throw error;
             if (idx > -1) db.users[idx] = mapReaderFromDB(data);
           } else {
-            payload.password = hashPassword(payload.password);
-            const { data, error } = await supabaseClient.from('readers').insert(mapReaderToDB({ status: 'active', ...payload })).select().single();
+            const { data, error } = await supabaseClient.from('readers').insert(mapReaderToDB({ status: 'active', ...payload })).select(SAFE_READER_COLUMNS).single();
             if (error) throw error;
             db.users.push(mapReaderFromDB(data));
           }
           await saveDB('users');
           closeUserModal();
-          showToast('Đã lưu thông tin bạn đọc lên Supabase Cloud!');
+          showToast('Đã lưu thông tin bạn đọc (mã hóa bcrypt) lên Supabase Cloud!');
           return;
         } catch (err) {
           showNoticeModal('Lỗi lưu bạn đọc', err.message || 'Mã thẻ có thể bị trùng hoặc bạn chưa có quyền ghi!');

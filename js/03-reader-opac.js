@@ -20,12 +20,52 @@
        }
     }
 
-   function renderPublicBooks() {
+   let __serverSearchTimer = null;
+   let __serverSearchKey = '';
+
+   async function fetchPublicBooksFromServer(query, cat, status, append = false) {
+     if (!isCloudConnected || !supabaseClient || !window.__publicBooksServerMode) return;
+     const statusParam = status === 'AVAILABLE' ? 'available' : (status === 'OUT' ? 'out' : 'ALL');
+     const offset = append ? db.books.length : 0;
+     try {
+       const { data, error } = await supabaseClient.rpc('public_books_search', {
+         p_query: query || '',
+         p_category: cat || 'ALL',
+         p_status: statusParam,
+         p_limit: 48,
+         p_offset: offset
+       });
+       if (error || !data || !Array.isArray(data.items)) return;
+       const mapped = data.items.map(mapBookFromDB).filter(Boolean);
+       window.__publicBooksServerTotal = Number(data.totalCount) || mapped.length;
+       if (append) {
+         const existingIds = new Set(db.books.map(b => b.id));
+         mapped.forEach(b => { if (!existingIds.has(b.id)) db.books.push(b); });
+       } else {
+         db.books = mapped;
+       }
+       renderPublicBooks(true);
+     } catch (e) {
+       console.error('Lỗi tìm kiếm sách server-side:', e);
+     }
+   }
+
+   function renderPublicBooks(skipServerFetch = false) {
      updateDynamicBookCategories();
      const query = (document.getElementById('publicSearchInput')?.value || '').trim();
      const cleanQ = removeVietnameseTones(query);
      const cat = document.getElementById('publicCategoryFilter')?.value || 'ALL';
      const status = document.getElementById('publicStatusFilter')?.value || 'ALL';
+
+     if (!skipServerFetch && isCloudConnected && supabaseClient && window.__publicBooksServerMode) {
+       const nextKey = `${query}||${cat}||${status}`;
+       if (nextKey !== __serverSearchKey) {
+         __serverSearchKey = nextKey;
+         clearTimeout(__serverSearchTimer);
+         __serverSearchTimer = setTimeout(() => fetchPublicBooksFromServer(query, cat, status, false), 200);
+       }
+     }
+
      const featuredList = db.books.filter(b => b.featured).slice(0, 4);
       document.getElementById('featuredBooksGrid').innerHTML = featuredList.map(b => createBookCardHTML(b, true)).join('');
 
@@ -39,7 +79,8 @@
         return matchQuery && matchCat && matchStatus;
       });
 
-      document.getElementById('publicBookCount').textContent = `${filtered.length} đầu sách`;
+      const serverTotal = window.__publicBooksServerMode ? (window.__publicBooksServerTotal || filtered.length) : filtered.length;
+      document.getElementById('publicBookCount').textContent = `${serverTotal} đầu sách`;
       if (filtered.length === 0) {
         document.getElementById('publicBooksGrid').innerHTML = `
           <div class="col-span-full py-12 text-center text-slate-400">
@@ -48,7 +89,15 @@
           </div>
         `;
       } else {
-        document.getElementById('publicBooksGrid').innerHTML = filtered.map(b => createBookCardHTML(b, false)).join('');
+        const hasMore = window.__publicBooksServerMode && serverTotal > db.books.length;
+        const loadMoreBtn = hasMore
+          ? `<div class="col-span-full pt-4 text-center">
+               <button type="button" onclick="fetchPublicBooksFromServer(document.getElementById('publicSearchInput')?.value?.trim() || '', document.getElementById('publicCategoryFilter')?.value || 'ALL', document.getElementById('publicStatusFilter')?.value || 'ALL', true)" class="px-5 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold transition shadow-xs">
+                 <i class="ph-bold ph-plus-circle"></i> Tải thêm sách (${db.books.length} / ${serverTotal})
+               </button>
+             </div>`
+          : '';
+        document.getElementById('publicBooksGrid').innerHTML = filtered.map(b => createBookCardHTML(b, false)).join('') + loadMoreBtn;
       }
     }
 
@@ -139,9 +188,7 @@
         if (db.currentUser.role === 'reader') {
           const cred = getSavedReaderCred();
           const { data: res, error } = await supabaseClient.rpc('reader_borrow_online', {
-            p_reader_id: db.currentUser.id,
-            p_password_hash: cred?.passHash || '',
-            p_plain_is_default: Boolean(cred?.isDefaultInput),
+            p_session_token: cred?.sessionToken || '',
             p_book_id: selectedBookForBorrow.id,
             p_due_date: dueDate,
             p_school_year: activeYear
@@ -158,6 +205,8 @@
           showToast(`Đã gửi phiếu đặt mượn ${res.borrow.ticketCode}! Chờ Thủ thư duyệt.`);
           return;
         }
+        showNoticeModal('Dành cho Độc giả', 'Tài khoản Quản trị / Thủ thư vui lòng lập phiếu tại mục "Quản lý Mượn / Trả" hoặc "POS Quét mã"!');
+        return;
       }
 
       if (isCloudConnected) await syncFromCloud(false);
@@ -232,7 +281,7 @@
       }
 
       tbody.innerHTML = myBorrows.map(b => {
-        const book = db.books.find(x => x.id === b.bookId) || { title: 'Sách đã xóa', code: '---' };
+        const book = db.books.find(x => x.id === b.bookId) || { title: b.bookTitle || 'Sách đã xóa', code: b.bookCode || '---' };
         const overdueDays = getOverdueDays(b)
         let badgeHTML = '';
         if (b.status === 'pending') badgeHTML = `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">Chờ Thủ thư duyệt</span>`;
@@ -273,9 +322,7 @@
       if (isCloudConnected && supabaseClient && db.currentUser?.role === 'reader') {
         const cred = getSavedReaderCred();
         const { data: res, error } = await supabaseClient.rpc('reader_cancel_pending_borrow', {
-          p_reader_id: db.currentUser.id,
-          p_password_hash: cred?.passHash || '',
-          p_plain_is_default: Boolean(cred?.isDefaultInput),
+          p_session_token: cred?.sessionToken || '',
           p_borrow_id: borrowId
         });
         if (error || !res || !res.success) {

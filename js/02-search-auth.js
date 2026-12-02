@@ -373,7 +373,7 @@
               if (/not confirmed/i.test(errMsg)) {
                 showNoticeModal('Tài khoản chưa xác nhận Email', 'Tài khoản trên Supabase Auth chưa được kích hoạt (Email not confirmed). Hãy vào Supabase -> Authentication -> Users để Confirm hoặc chạy lệnh SQL xác nhận email!');
               } else {
-                showNoticeModal('Đăng nhập không thành công', `Sai mật khẩu tài khoản Quản trị / Thủ thư (${staffEmail})! Chi tiết: ${errMsg || 'Invalid credentials'}`);
+                showNoticeModal('Đăng nhập không thành công', 'Sai mật khẩu tài khoản Quản trị / Thủ thư! Vui lòng kiểm tra lại.');
               }
               return;
             }
@@ -396,13 +396,29 @@
             }
 
             setSavedReaderCred(null);
-            if (staffRow.role === 'super_admin' && db.adminAccount.twoFactorEnabled !== false) {
-              const trustStatus = await checkTrustedAdminDeviceAndIP();
-              if (!trustStatus.trusted) {
-                pendingSupaStaffAuth = { authUser: authData.user, staffRow };
-                showToast(`⚠️ Phát hiện ${trustStatus.reason} — Yêu cầu xác thực OTP!`);
-                await initiateAdmin2FAStep(db.adminAccount.email || staffRow.email);
-                return;
+            if (staffRow.role === 'super_admin') {
+              // Ưu tiên kiểm tra Supabase Native MFA (TOTP AAL2 — bảo vệ thực sự tại tầng RLS)
+              try {
+                const { data: aalData } = await supabaseClient.auth.mfa.getAuthenticatorAssuranceLevel();
+                const { data: factorsData } = await supabaseClient.auth.mfa.listFactors();
+                const verifiedTotp = (factorsData?.totp || []).find(f => f.status === 'verified');
+                if (verifiedTotp && aalData?.currentLevel !== 'aal2') {
+                  pendingSupaStaffAuth = { authUser: authData.user, staffRow, mfaFactorId: verifiedTotp.id };
+                  initiateSupabaseMfaStep(verifiedTotp.id);
+                  return;
+                }
+              } catch (mfaErr) {
+                console.warn('Không thể kiểm tra MFA TOTP:', mfaErr);
+              }
+
+              if (db.adminAccount.twoFactorEnabled !== false) {
+                const trustStatus = await checkTrustedAdminDeviceAndIP();
+                if (!trustStatus.trusted) {
+                  pendingSupaStaffAuth = { authUser: authData.user, staffRow };
+                  showToast(`⚠️ Phát hiện ${trustStatus.reason} — Yêu cầu xác thực OTP!`);
+                  await initiateAdmin2FAStep(db.adminAccount.email || staffRow.email);
+                  return;
+                }
               }
             }
 
@@ -410,18 +426,14 @@
             return;
           }
 
-          // 2. Đăng nhập Độc giả qua RPC bảo mật (Không tải 4.000 học sinh xuống trình duyệt)
-          const passHash = hashPassword(inputPass);
-          const isDefInput = inputPass === '123456';
+          // 2. Đăng nhập Độc giả qua RPC bảo mật (pgcrypto bcrypt + opaque Session Token)
           const { data: res, error: rpcErr } = await supabaseClient.rpc('reader_login_and_fetch', {
             p_card_code: inputUser,
-            p_password_hash: passHash,
-            p_plain_is_default: isDefInput,
             p_plain_password: inputPass
           });
 
           if (rpcErr) {
-            showNoticeModal('Lỗi hàm đăng nhập Độc giả', `Lỗi Supabase RPC: ${rpcErr.message}. Hãy kiểm tra lại bước chạy file 04_rpc_reader_and_extras.sql!`);
+            showNoticeModal('Lỗi hàm đăng nhập Độc giả', `Lỗi Supabase RPC: ${rpcErr.message}. Hãy chạy file 06_p0_security_and_scale.sql trong Supabase SQL Editor!`);
             return;
           }
           if (!res || !res.success) {
@@ -429,13 +441,13 @@
             return;
           }
 
-          setSavedReaderCred({ cardCode: res.reader.cardCode, passHash, isDefaultInput: isDefInput });
-          db.users = [res.reader];
+          setSavedReaderCred({ cardCode: res.reader.cardCode, sessionToken: res.sessionToken });
+          db.users = [mapReaderFromDB(res.reader)];
           db.borrows = res.borrows || [];
 
           if (res.isDefaultPassword) {
             closeAuthModal();
-            openFirstLoginModal(res.reader);
+            openFirstLoginModal(db.users[0]);
             return;
           }
 
@@ -502,21 +514,20 @@
 
       if (isCloudConnected && supabaseClient) {
         try {
-          const passHash = hashPassword(password);
           const { data: res, error } = await supabaseClient.rpc('reader_register_card', {
             p_card_code: cardCode,
             p_full_name: fullName,
             p_group_name: group,
             p_email: email,
-            p_password_hash: passHash,
+            p_plain_password: password,
             p_school_year: activeYear
           });
           if (error || !res || !res.success) {
             showNoticeModal('Không thể đăng ký', res?.error || error?.message || 'Mã thẻ đã tồn tại hoặc dữ liệu không hợp lệ!');
             return;
           }
-          setSavedReaderCred({ cardCode: res.reader.cardCode, passHash, isDefaultInput: false });
-          db.users = [res.reader];
+          setSavedReaderCred({ cardCode: res.reader.cardCode, sessionToken: res.sessionToken });
+          db.users = [mapReaderFromDB(res.reader)];
           db.borrows = [];
           saveSessionUser({ role: 'reader', id: res.reader.id, cardCode: res.reader.cardCode, fullName: res.reader.fullName });
           closeAuthModal();
@@ -559,11 +570,15 @@
       const visualToolbar = document.getElementById('visualEditorToolbar');
       if (visualToolbar) visualToolbar.style.display = 'none';
 
+      const prevReaderCred = getSavedReaderCred();
       pendingTargetView = null;
       pendingSupaStaffAuth = null;
       if (typeof posActiveReaderId !== 'undefined') posActiveReaderId = null;
       setSavedReaderCred(null);
       saveSessionUser(null);
+      if (prevReaderCred?.sessionToken && isCloudConnected && supabaseClient) {
+        supabaseClient.rpc('reader_logout_session', { p_session_token: prevReaderCred.sessionToken }).catch(() => {});
+      }
 
       // Đóng toàn bộ modal đang mở (nếu có) và ẩn badge đếm của độc giả
       [
@@ -630,14 +645,11 @@ let pendingFirstLoginUser = null;
         return;
       }
 
-      const newHash = hashPassword(newPass);
       if (isCloudConnected && supabaseClient) {
-        const cred = getSavedReaderCred() || { passHash: hashPassword('123456'), isDefaultInput: true };
+        const cred = getSavedReaderCred();
         const { data: res, error } = await supabaseClient.rpc('reader_update_profile', {
-          p_reader_id: pendingFirstLoginUser.id,
-          p_current_password_hash: cred.passHash,
-          p_plain_is_default: Boolean(cred.isDefaultInput),
-          p_new_password_hash: newHash,
+          p_session_token: cred?.sessionToken || '',
+          p_new_plain_password: newPass,
           p_email: email ? sanitizeText(email) : null,
           p_phone: phone ? sanitizeText(phone) : null
         });
@@ -645,10 +657,10 @@ let pendingFirstLoginUser = null;
           showNoticeModal('Lỗi cập nhật', res?.error || 'Không thể lưu mật khẩu mới lên Cloud!');
           return;
         }
-        setSavedReaderCred({ cardCode: res.reader.cardCode, passHash: newHash, isDefaultInput: false });
-        db.users = [res.reader];
+        db.users = [mapReaderFromDB(res.reader)];
         saveSessionUser({ role: 'reader', id: res.reader.id, cardCode: res.reader.cardCode, fullName: res.reader.fullName });
       } else {
+        const newHash = hashPassword(newPass);
         const userObj = db.users.find(u => u.id === pendingFirstLoginUser.id);
         if (userObj) {
           userObj.password = newHash;
@@ -670,7 +682,7 @@ let pendingFirstLoginUser = null;
       if (!db.currentUser || db.currentUser.role !== 'reader') return;
       const userObj = db.users.find(u => u.id === db.currentUser.id);
       openCustomPromptDialog(
-        'Đổi mật khẩu thẻ thư viện (Mã hóa SHA-256)',
+        'Đổi mật khẩu thẻ thư viện (Mã hóa bcrypt)',
         'Nhập mật khẩu mới cho thẻ thư viện của bạn (tối thiểu 6 ký tự):',
         '',
         async (newPass) => {
@@ -678,14 +690,11 @@ let pendingFirstLoginUser = null;
             showNoticeModal('Mật khẩu quá ngắn', 'Mật khẩu phải có ít nhất 6 ký tự!');
             return;
           }
-          const newHash = hashPassword(newPass.trim());
           if (isCloudConnected && supabaseClient && userObj) {
             const cred = getSavedReaderCred();
             const { data: res, error } = await supabaseClient.rpc('reader_update_profile', {
-              p_reader_id: userObj.id,
-              p_current_password_hash: cred?.passHash || '',
-              p_plain_is_default: Boolean(cred?.isDefaultInput),
-              p_new_password_hash: newHash,
+              p_session_token: cred?.sessionToken || '',
+              p_new_plain_password: newPass.trim(),
               p_email: null,
               p_phone: null
             });
@@ -693,14 +702,13 @@ let pendingFirstLoginUser = null;
               showNoticeModal('Lỗi đổi mật khẩu', res?.error || 'Không thể cập nhật mật khẩu trên Cloud!');
               return;
             }
-            setSavedReaderCred({ cardCode: userObj.cardCode, passHash: newHash, isDefaultInput: false });
             saveSessionUser({ role: 'reader', id: userObj.id, cardCode: userObj.cardCode, fullName: userObj.fullName });
-            showToast('Đã mã hóa SHA-256 và cập nhật mật khẩu mới!');
+            showToast('Đã mã hóa bcrypt và cập nhật mật khẩu mới!');
           } else if (userObj) {
-            userObj.password = newHash;
+            userObj.password = hashPassword(newPass.trim());
             saveSessionUser({ role: 'reader', id: userObj.id, cardCode: userObj.cardCode, fullName: userObj.fullName });
             await saveDB('users');
-            showToast('Đã mã hóa SHA-256 và cập nhật mật khẩu mới!');
+            showToast('Đã cập nhật mật khẩu mới!');
           }
         }
       );
@@ -733,10 +741,8 @@ let pendingFirstLoginUser = null;
       if (isCloudConnected && supabaseClient) {
         const cred = getSavedReaderCred();
         const { data: res, error } = await supabaseClient.rpc('reader_update_profile', {
-          p_reader_id: userObj.id,
-          p_current_password_hash: cred?.passHash || '',
-          p_plain_is_default: Boolean(cred?.isDefaultInput),
-          p_new_password_hash: null,
+          p_session_token: cred?.sessionToken || '',
+          p_new_plain_password: null,
           p_email: newEmail,
           p_phone: newPhone
         });
@@ -767,17 +773,24 @@ let pendingFirstLoginUser = null;
             showNoticeModal('Mật khẩu không hợp lệ', 'Mật khẩu phải có ít nhất 6 ký tự!');
             return;
           }
-          const newHash = hashPassword(newPass.trim());
           if (isCloudConnected && supabaseClient) {
-            const { error } = await supabaseClient.from('readers').update({ password_hash: newHash }).eq('id', u.id);
-            if (error) {
-              showNoticeModal('Lỗi cập nhật', error.message || 'Không thể cấp lại mật khẩu trên Cloud!');
+            const { data: res, error } = await supabaseClient.rpc('staff_set_reader_password', {
+              p_reader_id: u.id,
+              p_new_plain_password: newPass.trim()
+            });
+            if (error || !res?.success) {
+              showNoticeModal('Lỗi cập nhật', res?.error || error?.message || 'Không thể cấp lại mật khẩu trên Cloud!');
               return;
             }
+            u.isDefaultPassword = Boolean(res.isDefaultPassword);
+            u.password = u.isDefaultPassword ? '123456' : 'bcrypt$PROTECTED';
+            renderAdminUsers();
+            showToast(`Đã mã hóa bcrypt mật khẩu mới cho thẻ ${u.cardCode}!`);
+            return;
           }
-          u.password = newHash;
-          if (!isCloudConnected) await saveDB('users');
-          showToast(`Đã mã hóa SHA-256 mật khẩu mới cho thẻ ${u.cardCode}!`);
+          u.password = hashPassword(newPass.trim());
+          await saveDB('users');
+          showToast(`Đã cập nhật mật khẩu mới cho thẻ ${u.cardCode}!`);
         }
       );
     }

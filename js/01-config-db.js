@@ -182,20 +182,26 @@
         .replace(/[<>]/g, c => (c === '<' ? '‹' : '›'));
     }
 
-    const READER_AUTH_KEY = 'SMARTLIB_READER_CRED';
+    const READER_AUTH_KEY = 'SMARTLIB_READER_SESSION';
+    const SAFE_READER_COLUMNS = 'id, card_code, full_name, gender, birth_date, group_name, email, phone, status, school_year, user_type, classes_history, is_default_password, created_at';
     let publicStatsCache = { totalBooks: 0, totalCopies: 0, totalReaders: 0, totalBorrows: 0, totalViews: 0 };
     let pendingSupaStaffAuth = null;
 
     function getSavedReaderCred() {
       try {
+        try { localStorage.removeItem('SMARTLIB_READER_CRED'); } catch (e) {}
         const raw = localStorage.getItem(READER_AUTH_KEY);
         return raw ? JSON.parse(raw) : null;
       } catch (e) { return null; }
     }
     function setSavedReaderCred(cred) {
       try {
-        if (cred) localStorage.setItem(READER_AUTH_KEY, JSON.stringify(cred));
-        else localStorage.removeItem(READER_AUTH_KEY);
+        localStorage.removeItem('SMARTLIB_READER_CRED');
+        if (cred && cred.sessionToken) {
+          localStorage.setItem(READER_AUTH_KEY, JSON.stringify({ cardCode: cred.cardCode, sessionToken: cred.sessionToken }));
+        } else {
+          localStorage.removeItem(READER_AUTH_KEY);
+        }
       } catch (e) {}
     }
 
@@ -239,6 +245,10 @@
 
     function mapReaderFromDB(row) {
       if (!row) return null;
+      const hasExplicitFlag = row.is_default_password !== undefined || row.isDefaultPassword !== undefined;
+      const isDefPass = hasExplicitFlag
+        ? Boolean(row.is_default_password ?? row.isDefaultPassword)
+        : isDefaultReaderPassword(row.password_hash ?? row.password);
       return {
         id: Number(row.id),
         cardCode: cleanNullText(row.card_code ?? row.cardCode),
@@ -248,7 +258,8 @@
         group: cleanNullText(row.group_name ?? row.group),
         email: cleanNullText(row.email),
         phone: cleanNullText(row.phone),
-        password: cleanNullText(row.password_hash ?? row.password, '123456'),
+        password: isDefPass ? '123456' : 'bcrypt$PROTECTED',
+        isDefaultPassword: isDefPass,
         status: row.status === 'locked' ? 'locked' : 'active',
         schoolYear: cleanNullText(row.school_year ?? row.schoolYear, '2026-2027'),
         userType: cleanNullText(row.user_type ?? row.userType, ''),
@@ -257,6 +268,10 @@
     }
 
     function mapReaderToDB(u) {
+      const rawPass = String(u.password ?? '').trim();
+      const passForDB = (!rawPass || rawPass === 'bcrypt$PROTECTED' || rawPass === '********')
+        ? '********'
+        : rawPass;
       return {
         card_code: cleanNullText(u.cardCode).toUpperCase(),
         full_name: sanitizeText(u.fullName),
@@ -265,7 +280,7 @@
         group_name: sanitizeText(u.group || ''),
         email: sanitizeText(u.email || ''),
         phone: sanitizeText(u.phone || ''),
-        password_hash: u.password && String(u.password).startsWith('sha256$') ? u.password : hashPassword(u.password || '123456'),
+        password_hash: passForDB,
         status: u.status === 'locked' ? 'locked' : 'active',
         school_year: cleanNullText(u.schoolYear, '2026-2027'),
         user_type: u.userType || getUserType(u),
@@ -307,14 +322,14 @@
       };
     }
 
-    async function fetchAllRows(table, orderCol = 'id', ascending = true) {
+    async function fetchAllRows(table, orderCol = 'id', ascending = true, selectCols = '*') {
       const PAGE_SIZE = 1000;
       let all = [];
       let from = 0;
       while (true) {
         const { data, error } = await supabaseClient
           .from(table)
-          .select('*')
+          .select(selectCols)
           .order(orderCol, { ascending })
           .range(from, from + PAGE_SIZE - 1);
         if (error) throw error;
@@ -353,8 +368,8 @@
         return sha256Hex(`SIG_SUPER_ADMIN::${targetDb.adminAccount?.username || 'ADMIN'}::${adminPassHash}`);
       } else {
         const cred = getSavedReaderCred();
-        if (cred && String(cred.cardCode).toUpperCase() === String(userObj.cardCode).toUpperCase()) {
-          return sha256Hex(`SIG_READER_RPC::${userObj.cardCode}::${cred.passHash}`);
+        if (cred && cred.sessionToken && String(cred.cardCode).toUpperCase() === String(userObj.cardCode).toUpperCase()) {
+          return sha256Hex(`SIG_READER_SESSION::${userObj.cardCode}::${cred.sessionToken}`);
         }
         const found = (targetDb.users || []).find(u => u.id === userObj.id || u.cardCode === userObj.cardCode);
         const readerPassHash = hashPassword(found ? found.password : '123456');
@@ -384,7 +399,9 @@
       const defaultHash = hashPassword('123456');
       parsed.users = (parsed.users || []).map(u => {
         let p = String(u.password || '').trim();
-        if (!p || p === EMPTY_PASSWORD_HASH || p === '123456' || p === '********' || p === 'null' || p === 'undefined') {
+        if (p === 'bcrypt$PROTECTED' || p.startsWith('$2')) {
+          p = 'bcrypt$PROTECTED';
+        } else if (!p || p === EMPTY_PASSWORD_HASH || p === '123456' || p === '********' || p === 'null' || p === 'undefined') {
           p = defaultHash;
         } else if (!p.startsWith('sha256$')) {
           p = hashPassword(p);
@@ -520,6 +537,16 @@
 
           if (!error && staffRow && staffRow.status === 'active') {
             const isSuper = staffRow.role === 'super_admin';
+            if (isSuper) {
+              try {
+                const { data: aalData } = await supabaseClient.auth.mfa.getAuthenticatorAssuranceLevel();
+                if (aalData?.nextLevel === 'aal2' && aalData?.currentLevel !== 'aal2') {
+                  await supabaseClient.auth.signOut();
+                  saveSessionUser(null);
+                  return;
+                }
+              } catch (e) {}
+            }
             saveSessionUser({
               role: 'admin',
               isSuperAdmin: isSuper,
@@ -535,16 +562,14 @@
           }
         }
 
-        // Nếu không phải phiên Staff Auth -> kiểm tra phiên Độc giả
+        // Nếu không phải phiên Staff Auth -> kiểm tra phiên Độc giả bằng opaque Session Token
         const readerCred = getSavedReaderCred();
-        if (readerCred && readerCred.cardCode && readerCred.passHash) {
-          const { data: res, error } = await supabaseClient.rpc('reader_login_and_fetch', {
-            p_card_code: readerCred.cardCode,
-            p_password_hash: readerCred.passHash,
-            p_plain_is_default: Boolean(readerCred.isDefaultInput)
+        if (readerCred && readerCred.sessionToken) {
+          const { data: res, error } = await supabaseClient.rpc('reader_session_fetch', {
+            p_session_token: readerCred.sessionToken
           });
           if (!error && res && res.success) {
-            db.users = [res.reader];
+            db.users = [mapReaderFromDB(res.reader)];
             db.borrows = res.borrows || [];
             saveSessionUser({
               role: 'reader',
@@ -600,12 +625,32 @@
       if (!supabaseClient) return;
 
       try {
-        // 1. Đọc cấu hình công khai + Kho sách (RLS cho phép mọi người xem sách)
-        const [settingsRes, bookRows, statsRes, sessionRes] = await Promise.all([
+        // 1. Đọc cấu hình công khai + Phiên Auth + Thống kê + Sách (Server-side Pagination cho Độc giả/Khách)
+        const sessionRes = await supabaseClient.auth.getSession();
+        const session = sessionRes?.data?.session || null;
+        const isStaffSession = Boolean(session && session.user && db.currentUser && db.currentUser.role === 'admin');
+
+        const booksPromise = isStaffSession
+          ? fetchAllRows('books', 'id', true)
+          : supabaseClient.rpc('public_books_search', { p_query: '', p_category: 'ALL', p_status: 'ALL', p_limit: 48, p_offset: 0 })
+              .then(({ data, error }) => {
+                if (!error && data && Array.isArray(data.items)) {
+                  window.__publicBooksServerTotal = Number(data.totalCount) || data.items.length;
+                  window.__publicBooksServerMode = true;
+                  return data.items;
+                }
+                window.__publicBooksServerMode = false;
+                return fetchAllRows('books', 'id', true);
+              })
+              .catch(() => {
+                window.__publicBooksServerMode = false;
+                return fetchAllRows('books', 'id', true);
+              });
+
+        const [settingsRes, bookRows, statsRes] = await Promise.all([
           supabaseClient.from('library_settings').select('*').eq('id', 1).maybeSingle(),
-          fetchAllRows('books', 'id', true),
-          supabaseClient.rpc('get_public_library_stats'),
-          supabaseClient.auth.getSession()
+          booksPromise,
+          supabaseClient.rpc('get_public_library_stats')
         ]);
 
         if (settingsRes.error) throw settingsRes.error;
@@ -639,12 +684,16 @@
           publicStatsCache.totalViews = Number(settingsRes.data.page_views) || 0;
         }
 
-        const session = sessionRes?.data?.session || null;
         if (session && session.user && db.currentUser && db.currentUser.role === 'admin') {
-          // 2A. Đang đăng nhập Admin / Thủ thư (Supabase Auth) -> Tải đủ bảng readers, borrows, staff_accounts
+          // 2A. Đang đăng nhập Admin / Thủ thư (Supabase Auth) -> Chỉ tải bảng theo quyền RLS & KHÔNG tải password_hash
+          const perms = db.currentUser.permissions || {};
+          const isSuper = db.currentUser.isSuperAdmin !== false && !db.currentUser.isStaff;
+          const canReadReaders = isSuper || perms.users || perms.borrows || perms.scanner || perms.cards || perms.stats;
+          const canReadBorrows = isSuper || perms.borrows || perms.scanner || perms.stats || perms.users;
+
           const [readerRows, borrowRows] = await Promise.all([
-            fetchAllRows('readers', 'id', true),
-            fetchAllRows('borrows', 'id', false)
+            canReadReaders ? fetchAllRows('readers', 'id', true, SAFE_READER_COLUMNS).catch(() => []) : Promise.resolve([]),
+            canReadBorrows ? fetchAllRows('borrows', 'id', false).catch(() => []) : Promise.resolve([])
           ]);
           db.users = (readerRows || []).map(mapReaderFromDB).filter(Boolean);
           db.borrows = (borrowRows || []).map(mapBorrowFromDB).filter(Boolean);
@@ -664,17 +713,21 @@
             db.staffAccounts = [];
           }
         } else if (db.currentUser && db.currentUser.role === 'reader') {
-          // 2B. Đang đăng nhập Độc giả -> Chỉ đồng bộ đúng hồ sơ & phiếu mượn của độc giả này
+          // 2B. Đang đăng nhập Độc giả -> Xác thực bằng opaque Session Token (KHÔNG gửi password_hash)
           const cred = getSavedReaderCred();
-          if (cred && cred.cardCode && cred.passHash) {
-            const { data: rData } = await supabaseClient.rpc('reader_login_and_fetch', {
-              p_card_code: cred.cardCode,
-              p_password_hash: cred.passHash,
-              p_plain_is_default: Boolean(cred.isDefaultInput)
+          if (cred && cred.sessionToken) {
+            const { data: rData } = await supabaseClient.rpc('reader_session_fetch', {
+              p_session_token: cred.sessionToken
             });
             if (rData && rData.success) {
               db.users = [rData.reader];
               db.borrows = rData.borrows || [];
+            } else {
+              // Phiên hết hạn -> đăng xuất sạch
+              setSavedReaderCred(null);
+              saveSessionUser(null);
+              db.users = [];
+              db.borrows = [];
             }
           }
         } else {
