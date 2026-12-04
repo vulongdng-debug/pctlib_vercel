@@ -410,8 +410,10 @@
         try { await supabaseClient.auth.signOut(); } catch (e) {}
         pendingSupaStaffAuth = null;
       }
-      const emailBox = document.getElementById('admin2faTargetEmailInput')?.closest('div')?.parentElement;
+      const emailBox = document.getElementById('admin2faEmailContainer');
       if (emailBox) emailBox.classList.remove('hidden');
+      const hdrTitle = document.getElementById('admin2faHeaderTitle');
+      if (hdrTitle) hdrTitle.innerHTML = '<i class="ph-fill ph-shield-check text-base text-indigo-600"></i> Bảo mật 2 Lớp (2FA Email)';
       stopAdmin2FATimer();
       switchAuthTab('login');
     }
@@ -428,8 +430,10 @@
       document.getElementById('registerForm')?.classList.add('hidden');
       document.getElementById('admin2faForm')?.classList.remove('hidden');
 
-      const emailBox = document.getElementById('admin2faTargetEmailInput')?.closest('div')?.parentElement;
+      const emailBox = document.getElementById('admin2faEmailContainer');
       if (emailBox) emailBox.classList.add('hidden');
+      const hdrTitle = document.getElementById('admin2faHeaderTitle');
+      if (hdrTitle) hdrTitle.innerHTML = '<i class="ph-fill ph-shield-check text-base text-indigo-600"></i> Bảo mật 2 Lớp (Authenticator AAL2)';
 
       document.getElementById('admin2faCodeInput').value = '';
       document.getElementById('admin2faAttemptsLabel').textContent = 'Còn 5 lần thử';
@@ -587,8 +591,10 @@
         const { authUser, staffRow } = pendingSupaStaffAuth;
         pendingAdmin2FA = null;
         pendingSupaStaffAuth = null;
-        const emailBox = document.getElementById('admin2faTargetEmailInput')?.closest('div')?.parentElement;
+        const emailBox = document.getElementById('admin2faEmailContainer');
         if (emailBox) emailBox.classList.remove('hidden');
+        const hdrTitle = document.getElementById('admin2faHeaderTitle');
+        if (hdrTitle) hdrTitle.innerHTML = '<i class="ph-fill ph-shield-check text-base text-indigo-600"></i> Bảo mật 2 Lớp (2FA Email)';
         playScannerBeep('success');
         await finalizeSupaAdminLogin(authUser, staffRow);
         return;
