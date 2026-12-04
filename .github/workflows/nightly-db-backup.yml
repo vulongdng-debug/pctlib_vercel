@@ -1,0 +1,42 @@
+name: Nightly Encrypted PostgreSQL Backup
+
+on:
+  schedule:
+    - cron: '0 19 * * *' # 02:00 sang gio Viet Nam (UTC+7)
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install PostgreSQL Client and GnuPG
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client gnupg
+
+      - name: Validate Secrets
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ] || [ -z "$BACKUP_PASSPHRASE" ]; then
+            echo "::error::Missing SUPABASE_DB_URL or BACKUP_PASSPHRASE repository secret."
+            exit 1
+          fi
+
+      - name: Dump and Encrypt Database (AES-256)
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          STAMP=$(date +%Y-%m-%d_%H-%M)
+          pg_dump "$SUPABASE_DB_URL" --format=custom --no-owner --no-privileges -f "smartlib_${STAMP}.dump"
+          gpg --batch --yes --pinentry-mode loopback --cipher-algo AES256 --passphrase "$BACKUP_PASSPHRASE" -c "smartlib_${STAMP}.dump"
+          rm -f "smartlib_${STAMP}.dump"
+
+      - name: Upload Encrypted Backup Artifact (30 days retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartlib-db-backup-${{ github.run_id }}
+          path: smartlib_*.dump.gpg
+          retention-days: 30
