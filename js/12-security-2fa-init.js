@@ -728,6 +728,111 @@
       );
     }
 
+    // ==================== QUẢN TRỊ NHẬT KÝ KIỂM TOÁN (AUDIT LOGS - DR-01) ====================
+    let cachedAuditLogs = [];
+
+    function openAuditLogModal() {
+      const isSuper = db.currentUser && db.currentUser.role === 'admin' && db.currentUser.isSuperAdmin !== false && !db.currentUser.isStaff;
+      if (!db.currentUser || db.currentUser.role !== 'admin' || (!isSuper && !hasAdminPermission('stats'))) {
+        showNoticeModal('Từ chối truy cập', 'Chỉ Quản trị trưởng hoặc Thủ thư có quyền Báo cáo & Thống kê mới được xem Nhật ký Audit!');
+        return;
+      }
+      document.getElementById('auditLogModal').classList.remove('hidden');
+      loadAuditLogs();
+    }
+
+    function closeAuditLogModal() {
+      document.getElementById('auditLogModal')?.classList.add('hidden');
+    }
+
+    async function loadAuditLogs() {
+      const tbody = document.getElementById('auditLogTableBody');
+      const countLabel = document.getElementById('auditLogCountLabel');
+      const targetFilter = document.getElementById('auditLogActionFilter')?.value || 'ALL';
+      if (!tbody) return;
+
+      if (!isCloudConnected || !supabaseClient) {
+        tbody.innerHTML = '<tr><td colspan="5" class="py-8 text-center text-slate-400">Chế độ Offline không có nhật ký PostgreSQL Audit Logs.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = '<tr><td colspan="5" class="py-8 text-center text-slate-400"><i class="ph-bold ph-spinner animate-spin mr-1"></i> Đang tải nhật ký kiểm toán...</td></tr>';
+      try {
+        let req = supabaseClient
+          .from('audit_logs')
+          .select('id, actor_name, action, target_type, target_id, details, created_at')
+          .order('created_at', { ascending: false })
+          .limit(150);
+
+        if (targetFilter !== 'ALL') {
+          req = req.eq('target_type', targetFilter);
+        }
+
+        const { data, error } = await req;
+        if (error) throw error;
+
+        cachedAuditLogs = Array.isArray(data) ? data : [];
+        if (countLabel) {
+          countLabel.textContent = `Đã tải ${cachedAuditLogs.length} bản ghi nhật ký mới nhất.`;
+        }
+
+        if (cachedAuditLogs.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="5" class="py-8 text-center text-slate-400">Chưa có bản ghi nhật ký nào phù hợp.</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = cachedAuditLogs.map(log => {
+          const timeStr = log.created_at ? new Date(log.created_at).toLocaleString('vi-VN') : '---';
+          const actionUpper = String(log.action || '').toUpperCase();
+          let actionBadgeCls = 'bg-slate-100 text-slate-700 border-slate-200';
+          if (actionUpper.includes('DELETE') || actionUpper.includes('LOCK')) actionBadgeCls = 'bg-rose-50 text-rose-700 border-rose-200';
+          else if (actionUpper.includes('INSERT') || actionUpper.includes('CREATE') || actionUpper.includes('APPROVE')) actionBadgeCls = 'bg-emerald-50 text-emerald-700 border-emerald-200';
+          else if (actionUpper.includes('UPDATE') || actionUpper.includes('PROMOTE')) actionBadgeCls = 'bg-amber-50 text-amber-800 border-amber-200';
+
+          let detailText = '';
+          try {
+            detailText = log.details ? JSON.stringify(log.details) : '{}';
+          } catch (e) { detailText = ''; }
+          if (detailText.length > 180) detailText = detailText.slice(0, 180) + '…';
+
+          return `
+            <tr class="hover:bg-slate-50 align-top">
+              <td class="py-2.5 px-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">${escapeHtml(timeStr)}</td>
+              <td class="py-2.5 px-3 font-semibold text-slate-800">${escapeHtml(log.actor_name || 'System')}</td>
+              <td class="py-2.5 px-3 whitespace-nowrap">
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${actionBadgeCls}">${escapeHtml(log.action || '---')}</span>
+              </td>
+              <td class="py-2.5 px-3 font-mono text-[11px] text-indigo-700 whitespace-nowrap">${escapeHtml(log.target_type || '')} #${escapeHtml(log.target_id || '')}</td>
+              <td class="py-2.5 px-3 font-mono text-[11px] text-slate-500 break-all max-w-md">${escapeHtml(detailText)}</td>
+            </tr>
+          `;
+        }).join('');
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-rose-600">Không thể tải nhật ký: ${escapeHtml(err.message || 'Thiếu quyền hoặc chưa chạy SQL P1')}</td></tr>`;
+      }
+    }
+
+    function exportAuditLogsExcel() {
+      if (!window.XLSX || !cachedAuditLogs || cachedAuditLogs.length === 0) {
+        showNoticeModal('Không có dữ liệu', 'Chưa có dữ liệu nhật ký để xuất Excel!');
+        return;
+      }
+      const rows = cachedAuditLogs.map((l, idx) => ({
+        STT: idx + 1,
+        ThoiGian: l.created_at ? new Date(l.created_at).toLocaleString('vi-VN') : '',
+        NguoiThucHien: l.actor_name || 'System',
+        HanhDong: l.action || '',
+        Bang: l.target_type || '',
+        MaDoiTuong: l.target_id || '',
+        ChiTiet: l.details ? JSON.stringify(l.details) : ''
+      }));
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Audit_Logs');
+      XLSX.writeFile(wb, `SmartLib_Audit_Logs_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      showToast(`Đã xuất ${rows.length} dòng nhật ký kiểm toán ra Excel!`);
+    }
+
     // Khởi động ứng dụng & kết nối Cloud
     renderAll();
     initCloudConnection();

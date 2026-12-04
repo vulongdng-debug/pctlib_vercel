@@ -183,7 +183,7 @@
     }
 
     const READER_AUTH_KEY = 'SMARTLIB_READER_SESSION';
-    const SAFE_READER_COLUMNS = 'id, card_code, full_name, gender, birth_date, group_name, email, phone, status, school_year, user_type, classes_history, is_default_password, created_at';
+    const SAFE_READER_COLUMNS = 'id, card_code, full_name, gender, birth_date, group_name, email, phone, status, school_year, user_type, classes_history, is_default_password, deleted_at, created_at';
     let publicStatsCache = { totalBooks: 0, totalCopies: 0, totalReaders: 0, totalBorrows: 0, totalViews: 0 };
     let pendingSupaStaffAuth = null;
 
@@ -206,7 +206,7 @@
     }
 
     function mapBookFromDB(row) {
-      if (!row) return null;
+      if (!row || row.deleted_at) return null;
       return {
         id: Number(row.id),
         code: cleanNullText(row.code),
@@ -244,7 +244,7 @@
     }
 
     function mapReaderFromDB(row) {
-      if (!row) return null;
+      if (!row || row.deleted_at) return null;
       const hasExplicitFlag = row.is_default_password !== undefined || row.isDefaultPassword !== undefined;
       const isDefPass = hasExplicitFlag
         ? Boolean(row.is_default_password ?? row.isDefaultPassword)
@@ -647,8 +647,17 @@
                 return fetchAllRows('books', 'id', true);
               });
 
+        const settingsPromise = isStaffSession
+          ? supabaseClient.from('library_settings').select('*').eq('id', 1).maybeSingle()
+          : supabaseClient.rpc('get_public_settings')
+              .then(({ data, error }) => {
+                if (!error && data) return { data, error: null };
+                return supabaseClient.from('library_settings').select('*').eq('id', 1).maybeSingle();
+              })
+              .catch(() => supabaseClient.from('library_settings').select('*').eq('id', 1).maybeSingle());
+
         const [settingsRes, bookRows, statsRes] = await Promise.all([
-          supabaseClient.from('library_settings').select('*').eq('id', 1).maybeSingle(),
+          settingsPromise,
           booksPromise,
           supabaseClient.rpc('get_public_library_stats')
         ]);
@@ -720,7 +729,7 @@
               p_session_token: cred.sessionToken
             });
             if (rData && rData.success) {
-              db.users = [rData.reader];
+              db.users = [mapReaderFromDB(rData.reader)].filter(Boolean);
               db.borrows = rData.borrows || [];
             } else {
               // Phiên hết hạn -> đăng xuất sạch

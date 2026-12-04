@@ -181,10 +181,27 @@
         try {
           const rowPayload = mapBookToDB(payload);
           if (id) {
-            const { data, error } = await supabaseClient.from('books').update(rowPayload).eq('id', Number(id)).select().single();
-            if (error) throw error;
             const idx = db.books.findIndex(x => x.id == id);
-            if (idx > -1) db.books[idx] = mapBookFromDB(data);
+            const oldBook = idx > -1 ? db.books[idx] : null;
+            const deltaTotal = rowPayload.total - (oldBook ? Number(oldBook.total) : rowPayload.total);
+            const { data: res, error } = await supabaseClient.rpc('staff_update_book_safe_atomic', {
+              p_book_id: Number(id),
+              p_code: rowPayload.code,
+              p_title: rowPayload.title,
+              p_author: rowPayload.author,
+              p_category: rowPayload.category,
+              p_publisher: rowPayload.publisher,
+              p_shelf: rowPayload.shelf,
+              p_delta_total: deltaTotal,
+              p_featured: rowPayload.featured,
+              p_description: rowPayload.description,
+              p_publish_year: rowPayload.publish_year,
+              p_pages: rowPayload.pages
+            });
+            if (error || !res?.success) {
+              throw new Error(res?.error || error?.message || 'Không thể cập nhật sách an toàn!');
+            }
+            if (idx > -1) db.books[idx] = mapBookFromDB(res.book);
           } else {
             const { data, error } = await supabaseClient.from('books').insert(rowPayload).select().single();
             if (error) throw error;
@@ -192,7 +209,7 @@
           }
           await saveDB('books');
           closeBookModal();
-          showToast('Đã lưu thông tin sách lên Supabase Cloud thành công!');
+          showToast('Đã lưu thông tin sách (Delta Atomic) lên Supabase Cloud!');
           return;
         } catch (err) {
           showNoticeModal('Lỗi lưu sách', err.message || 'Mã sách có thể bị trùng hoặc bạn chưa có quyền ghi!');
@@ -222,10 +239,14 @@ function deleteBook(id) {
         'Xóa đầu sách',
         `Bạn có chắc chắn muốn xóa sách "${b ? b.title : ''}" khỏi danh mục?`,
         async () => {
+          const actorName = db.currentUser ? `${db.currentUser.fullName} (${db.currentUser.username || 'Admin'})` : 'Thủ thư';
           if (isCloudConnected && supabaseClient) {
-            const { error } = await supabaseClient.from('books').delete().eq('id', id);
-            if (error) {
-              showNoticeModal('Không thể xóa sách', error.message || 'Sách đang có lịch sử phiếu mượn liên kết trên CSDL!');
+            const { data: res, error } = await supabaseClient.rpc('soft_delete_book_atomic', {
+              p_book_id: id,
+              p_actor_name: actorName
+            });
+            if (error || !res?.success) {
+              showNoticeModal('Không thể xóa sách', res?.error || error?.message || 'Sách đang có phiếu mượn liên kết trên CSDL!');
               return;
             }
           }
@@ -376,10 +397,14 @@ function deleteBook(id) {
         'Xóa thẻ độc giả',
         `Xóa độc giả "${u ? u.fullName : ''}" (${u ? u.cardCode : ''}) khỏi hệ thống?`,
         async () => {
+          const actorName = db.currentUser ? `${db.currentUser.fullName} (${db.currentUser.username || 'Admin'})` : 'Thủ thư';
           if (isCloudConnected && supabaseClient) {
-            const { error } = await supabaseClient.from('readers').delete().eq('id', id);
-            if (error) {
-              showNoticeModal('Lỗi xóa độc giả', error.message || 'Không thể xóa độc giả trên Cloud!');
+            const { data: res, error } = await supabaseClient.rpc('soft_delete_readers_atomic', {
+              p_reader_ids: [id],
+              p_actor_name: actorName
+            });
+            if (error || !res?.success) {
+              showNoticeModal('Lỗi xóa độc giả', res?.error || error?.message || 'Không thể xóa mềm độc giả trên Cloud!');
               return;
             }
           }

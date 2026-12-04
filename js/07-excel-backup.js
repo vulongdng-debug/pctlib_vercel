@@ -17,36 +17,55 @@
         const sheet = workbook.Sheets[workbook.SheetNames[0]];
         const rows = XLSX.utils.sheet_to_json(sheet);
         let added = 0, updated = 0;
-        const changedMap = new Map();
+        const deltaMap = new Map();
         rows.forEach((r, idx) => {
           const code = String(r.MaSach || r.Code || `BK-${Date.now()}-${idx}`).trim().toUpperCase();
           const title = String(r.TenSach || r.Title || '').trim();
           if (!title) return;
           const qty = Math.max(0, Number(r.SoLuong || r.Total || 1));
-          const existing = db.books.find(b => b.code.toUpperCase() === code);
-          if (existing) {
-            existing.total += qty; existing.available += qty; updated++;
-            changedMap.set(code, existing);
-          } else {
-            const newBook = {
-              id: Date.now() + idx, code, title,
-              author: String(r.TacGia || r.Author || 'Nhiều tác giả'),
-              category: String(r.TheLoai || r.Category || 'Tin học & CNTT'),
-              publisher: String(r.NXB || r.Publisher || ''),
-              shelf: String(r.KeSach || r.Shelf || 'Kệ A1'),
-              publishYear: String(r.NamXB || r.PublishYear || ''),
-              pages: String(r.SoTrang || r.Pages || ''),
-              total: qty, available: qty, featured: false, desc: ''
-            };
-            db.books.unshift(newBook);
-            changedMap.set(code, newBook);
-            added++;
+          const prevDelta = deltaMap.get(code)?.deltaQty || 0;
+          deltaMap.set(code, {
+            code,
+            title: sanitizeText(title),
+            author: sanitizeText(String(r.TacGia || r.Author || 'Nhiều tác giả')),
+            category: sanitizeText(String(r.TheLoai || r.Category || 'Tin học & CNTT')),
+            publisher: sanitizeText(String(r.NXB || r.Publisher || '')),
+            shelf: sanitizeText(String(r.KeSach || r.Shelf || 'Kệ A1')),
+            publishYear: sanitizeText(String(r.NamXB || r.PublishYear || '')),
+            pages: sanitizeText(String(r.SoTrang || r.Pages || '')),
+            deltaQty: prevDelta + qty
+          });
+
+          if (!isCloudConnected || !supabaseClient) {
+            const existing = db.books.find(b => b.code.toUpperCase() === code);
+            if (existing) {
+              existing.total += qty; existing.available += qty; updated++;
+            } else {
+              db.books.unshift({
+                id: Date.now() + idx, code, title,
+                author: String(r.TacGia || r.Author || 'Nhiều tác giả'),
+                category: String(r.TheLoai || r.Category || 'Tin học & CNTT'),
+                publisher: String(r.NXB || r.Publisher || ''),
+                shelf: String(r.KeSach || r.Shelf || 'Kệ A1'),
+                publishYear: String(r.NamXB || r.PublishYear || ''),
+                pages: String(r.SoTrang || r.Pages || ''),
+                total: qty, available: qty, featured: false, desc: ''
+              });
+              added++;
+            }
           }
         });
-        if (isCloudConnected && supabaseClient && changedMap.size > 0) {
+        if (isCloudConnected && supabaseClient && deltaMap.size > 0) {
           try {
-            showToast('Đang đồng bộ danh mục sách lên Supabase Cloud...');
-            await upsertInChunks('books', Array.from(changedMap.values()).map(mapBookToDB), 'code');
+            showToast('Đang cộng dồn kho sách an toàn lên Supabase Cloud...');
+            const { data: res, error } = await supabaseClient.rpc('staff_import_books_delta_atomic', {
+              p_books: Array.from(deltaMap.values())
+            });
+            if (error || !res?.success) {
+              throw new Error(res?.error || error?.message || 'Không thể lưu sách lên Supabase Cloud!');
+            }
+            added = Number(res.added) || 0;
+            updated = Number(res.updated) || 0;
             await syncFromCloud(false);
           } catch (err) {
             showNoticeModal('Lỗi nhập Excel', err.message || 'Không thể lưu sách lên Supabase Cloud!');
@@ -523,7 +542,12 @@
       reader.onload = async e => {
         try {
           const parsed = JSON.parse(e.target.result);
-          if (parsed.books && parsed.users) {
+          if (!parsed.books || !parsed.users) {
+            showNoticeModal('File không hợp lệ', 'File JSON không chứa đủ cấu trúc books và users.');
+            return;
+          }
+
+          const executeRestore = async () => {
             db.books = parsed.books;
             db.users = parsed.users.map(u => ({ ...u, schoolYear: u.schoolYear || '2026-2027' }));
             db.borrows = parsed.borrows || [];
@@ -536,8 +560,19 @@
               await saveDB('ALL');
             }
             showToast('Đã khôi phục và đồng bộ dữ liệu thành công!');
+          };
+
+          if (isCloudConnected && supabaseClient) {
+            openCustomConfirmDialog(
+              'Khôi phục dữ liệu từ file JSON',
+              'Lưu ý: Khôi phục JSON từ trình duyệt chỉ đồng bộ lại danh mục Sách & Độc giả (không khôi phục bảng Phiếu mượn borrows và Nhật ký audit_logs). Để khôi phục toàn bộ CSDL khi gặp sự cố, hãy dùng bản sao lưu pg_dump hằng đêm trên GitHub Actions. Bạn có muốn tiếp tục?',
+              executeRestore
+            );
+          } else {
+            await executeRestore();
           }
         } catch (err) { showNoticeModal('Lỗi tập tin', err?.message || 'File JSON sao lưu không hợp lệ!'); }
+        finally { event.target.value = ''; }
       };
       reader.readAsText(file);
     }

@@ -392,12 +392,15 @@
         `Bạn có chắc chắn muốn xóa vĩnh viễn ${count} độc giả đã chọn khỏi hệ thống thư viện? Thao tác này không thể hoàn tác!`,
         async () => {
           const idsToDelete = Array.from(selectedAdminUserIds).map(Number);
+          const actorName = db.currentUser ? `${db.currentUser.fullName} (${db.currentUser.username || 'Admin'})` : 'Thủ thư';
           if (isCloudConnected && supabaseClient) {
             try {
-              for (let i = 0; i < idsToDelete.length; i += 200) {
-                const chunk = idsToDelete.slice(i, i + 200);
-                const { error } = await supabaseClient.from('readers').delete().in('id', chunk);
-                if (error) throw error;
+              const { data: res, error } = await supabaseClient.rpc('soft_delete_readers_atomic', {
+                p_reader_ids: idsToDelete,
+                p_actor_name: actorName
+              });
+              if (error || !res?.success) {
+                throw new Error(res?.error || error?.message || 'Không thể xóa mềm độc giả trên Cloud!');
               }
             } catch (err) {
               showNoticeModal('Lỗi xóa độc giả', err.message || 'Không thể xóa độc giả trên Cloud!');
@@ -480,6 +483,41 @@
         'Bạn có chắc chắn muốn chuyển toàn bộ học sinh từ năm học ' + fromYear + ' sang năm học mới ' + toYear + '? Khối 10 sẽ lên 11, khối 11 lên 12 và khối 12 chuyển trạng thái tốt nghiệp.',
         async () => {
           closePromoteStudentsModal();
+          const actorName = db.currentUser ? `${db.currentUser.fullName} (${db.currentUser.username || 'Admin'})` : 'Quản trị trưởng';
+
+          if (isCloudConnected && supabaseClient) {
+            try {
+              showToast('Đang chuyển năm học an toàn (Transaction) trên Supabase Cloud...');
+              const { data: res, error } = await supabaseClient.rpc('promote_school_year_atomic', {
+                p_from_year: fromYear,
+                p_to_year: toYear,
+                p_actor_name: actorName
+              });
+              if (error || !res?.success) {
+                throw new Error(res?.error || error?.message || 'Không thể lưu chuyển lớp lên Supabase!');
+              }
+              db.currentSchoolYear = toYear;
+              const yearSelect = document.getElementById('globalSchoolYearSelect');
+              if (yearSelect && !Array.from(yearSelect.options).some(opt => opt.value === toYear)) {
+                const newOpt = document.createElement('option');
+                newOpt.value = toYear;
+                newOpt.textContent = toYear;
+                yearSelect.insertBefore(newOpt, yearSelect.lastElementChild);
+              }
+              if (yearSelect) yearSelect.value = toYear;
+
+              await syncFromCloud(false);
+              showNoticeModal(
+                'Chuyển năm học thành công!',
+                'Đã chuyển thành công sang năm học ' + toYear + ' (Atomic Transaction)!\n- Khối 10 lên 11: ' + (res.p10to11 || 0) + ' học sinh\n- Khối 11 lên 12: ' + (res.p11to12 || 0) + ' học sinh\n- Khối 12 tốt nghiệp: ' + (res.graduated || 0) + ' học sinh\n- Thầy cô giữ nguyên: ' + (res.teachers || 0) + ' người.'
+              );
+              return;
+            } catch (err) {
+              showNoticeModal('Lỗi đồng bộ Cloud', err.message || 'Không thể lưu chuyển lớp lên Supabase!');
+              return;
+            }
+          }
+
           let p10to11 = 0, p11to12 = 0, grad = 0, teachers = 0;
 
           db.users.forEach(u => {
@@ -513,16 +551,6 @@
             yearSelect.insertBefore(newOpt, yearSelect.lastElementChild);
           }
           if (yearSelect) yearSelect.value = toYear;
-
-          if (isCloudConnected && supabaseClient && db.users.length > 0) {
-            try {
-              showToast('Đang cập nhật lên lớp trên Supabase Cloud...');
-              await upsertInChunks('readers', db.users.map(mapReaderToDB), 'card_code');
-            } catch (err) {
-              showNoticeModal('Lỗi đồng bộ Cloud', err.message || 'Không thể lưu chuyển lớp lên Supabase!');
-              return;
-            }
-          }
 
           await saveDB('users');
           await saveDB('settings');

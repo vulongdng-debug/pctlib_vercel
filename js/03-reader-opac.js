@@ -101,29 +101,69 @@
       }
     }
 
+    function getBookCategoryTheme(category) {
+      const c = removeVietnameseTones(category || '');
+      if (c.includes('tin hoc') || c.includes('cntt') || c.includes('cong nghe')) {
+        return { gradient: 'from-blue-600 to-indigo-600', icon: 'ph-code', pill: 'bg-blue-50 text-blue-700 border-blue-200' };
+      }
+      if (c.includes('van hoc') || c.includes('nghe thuat') || c.includes('truyen')) {
+        return { gradient: 'from-rose-500 to-orange-500', icon: 'ph-feather', pill: 'bg-rose-50 text-rose-700 border-rose-200' };
+      }
+      if (c.includes('khoa hoc') || c.includes('tu nhien') || c.includes('toan') || c.includes('vat ly') || c.includes('hoa')) {
+        return { gradient: 'from-emerald-600 to-teal-600', icon: 'ph-atom', pill: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+      }
+      if (c.includes('ky nang') || c.includes('kinh te') || c.includes('tam ly')) {
+        return { gradient: 'from-violet-600 to-purple-600', icon: 'ph-lightbulb', pill: 'bg-violet-50 text-violet-700 border-violet-200' };
+      }
+      if (c.includes('giao khoa')) {
+        return { gradient: 'from-sky-500 to-cyan-600', icon: 'ph-graduation-cap', pill: 'bg-sky-50 text-sky-700 border-sky-200' };
+      }
+      return { gradient: 'from-indigo-600 to-blue-700', icon: 'ph-book-open-text', pill: 'bg-indigo-50 text-indigo-700 border-indigo-200' };
+    }
+
     function createBookCardHTML(book, isFeatured) {
+      const theme = getBookCategoryTheme(book.category);
       const availBadge = book.available > 0
-        ? `<span class="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-50 text-emerald-600 border border-emerald-200">Còn ${book.available}/${book.total} bản</span>`
-        : `<span class="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-rose-50 text-rose-600 border border-rose-200">Tạm hết</span>`;
+        ? `<span class="px-2 py-0.5 text-[11px] font-bold rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs">Còn ${book.available}/${book.total} bản</span>`
+        : `<span class="px-2 py-0.5 text-[11px] font-bold rounded-full bg-rose-50 text-rose-700 border border-rose-200 shadow-2xs">Tạm hết</span>`;
+      const featuredBadge = isFeatured
+        ? `<span class="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-300 text-amber-950 flex items-center gap-0.5"><i class="ph-fill ph-star"></i> Nổi bật</span>`
+        : '';
+
+      const safeCode = escapeHtml(book.code);
+      const safeTitle = escapeHtml(book.title);
+      const safeAuthor = escapeHtml(book.author || 'Nhiều tác giả');
+      const safeCategory = escapeHtml(book.category || 'Khác');
+      const safeShelf = escapeHtml(book.shelf || 'Kệ A');
 
       return `
-        <div class="bg-white rounded-2xl border ${isFeatured ? 'border-blue-200 ring-1 ring-blue-100' : 'border-slate-200'} p-4 shadow-sm hover:shadow-md transition flex flex-col justify-between">
-          <div>
-            <div class="flex items-center justify-between gap-2 mb-2">
-              <span class="text-[11px] font-mono font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded">${book.code}</span>
-              ${availBadge}
+        <div onclick="openBookDetailModal(${book.id})" class="book-card-hover cursor-pointer bg-white rounded-2xl border ${isFeatured ? 'border-blue-200 ring-1 ring-blue-100' : 'border-slate-200'} overflow-hidden shadow-xs flex flex-col h-full">
+          <div class="bg-gradient-to-r ${theme.gradient} px-3.5 py-2.5 flex items-center justify-between gap-2 text-white">
+            <div class="flex items-center gap-2 min-w-0">
+              <div class="w-7 h-7 rounded-lg bg-white/20 backdrop-blur-xs flex items-center justify-center shrink-0">
+                <i class="ph-bold ${theme.icon} text-sm"></i>
+              </div>
+              <span class="text-[11px] font-mono font-bold bg-black/20 px-2 py-0.5 rounded truncate">${safeCode}</span>
+              ${featuredBadge}
             </div>
-            <h4 class="font-bold text-slate-900 text-sm line-clamp-2 leading-snug">${book.title}</h4>
-            <p class="text-xs text-slate-500 mt-1">${book.author}</p>
-            <div class="mt-2.5 flex items-center gap-2 text-[11px] text-slate-500">
-              <span class="px-2 py-0.5 bg-blue-50 text-blue-600 rounded font-medium">${book.category}</span>
-              <span>• ${book.shelf || 'Kệ A'}</span>
-            </div>
+            <div class="shrink-0">${availBadge}</div>
           </div>
-          <div class="pt-3 mt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-            <button onclick="openBookDetailModal(${book.id})" class="w-full py-2 rounded-xl text-xs font-semibold ${book.available > 0 ? 'bg-blue-600 hover:bg-blue-700 text-white' : 'bg-slate-100 text-slate-500'} transition flex items-center justify-center gap-1.5">
-              <i class="ph-bold ph-hand-pointing"></i> ${book.available > 0 ? 'Chi tiết & Đăng ký mượn' : 'Xem thông tin'}
-            </button>
+
+          <div class="p-4 flex-1 flex flex-col">
+            <h4 class="font-bold text-slate-900 text-sm line-clamp-2 leading-snug min-h-[2.5rem]" title="${safeTitle}">${safeTitle}</h4>
+            <p class="text-xs text-slate-500 mt-1 truncate"><i class="ph ph-user text-slate-400"></i> ${safeAuthor}</p>
+
+            <div class="mt-auto pt-3 space-y-3">
+              <div class="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                <span class="px-2 py-0.5 ${theme.pill} border rounded-md font-semibold truncate">${safeCategory}</span>
+                <span class="shrink-0 text-slate-500 font-medium">${safeShelf}</span>
+              </div>
+              <div class="pt-3 border-t border-slate-100">
+                <button type="button" onclick="event.stopPropagation(); openBookDetailModal(${book.id})" class="w-full py-2 rounded-xl text-xs font-semibold ${book.available > 0 ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs' : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 hover:border-slate-400'} transition flex items-center justify-center gap-1.5">
+                  <i class="ph-bold ${book.available > 0 ? 'ph-hand-pointing' : 'ph-info'}"></i> ${book.available > 0 ? 'Xem & Mượn sách' : 'Xem thông tin'}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       `;
