@@ -19,9 +19,9 @@
       }
     }
 
-    function getOverdueDays(borrow) {
+    function getOverdueDays(borrow, usersMap = null) {
       if (!borrow || borrow.status === 'returned' || borrow.status === 'pending') return 0;
-      const user = db.users.find(u => u.id === borrow.userId);
+      const user = usersMap ? usersMap.get(Number(borrow.userId)) : db.users.find(u => u.id === borrow.userId);
       if (user && getUserType(user) === 'teacher') return 0;
 
       const today = new Date();
@@ -36,8 +36,20 @@
       return 0;
     }
 
-    function isOverdue(borrow) {
-      return getOverdueDays(borrow) > 0;
+    function isOverdue(borrow, usersMap = null) {
+      return getOverdueDays(borrow, usersMap) > 0;
+    }
+
+    function getBookSearchIndex(b) {
+      if (!b) return { title: '', author: '', code: '' };
+      if (!b._searchIdx) {
+        b._searchIdx = {
+          title: removeVietnameseTones(b.title),
+          author: removeVietnameseTones(b.author),
+          code: removeVietnameseTones(b.code)
+        };
+      }
+      return b._searchIdx;
     }
 
     function removeVietnameseTones(str) {
@@ -93,10 +105,8 @@
 
       const cleanQuery = removeVietnameseTones(inputVal);
       const matchedBooks = db.books.filter(b => {
-        const normTitle = removeVietnameseTones(b.title);
-        const normAuthor = removeVietnameseTones(b.author);
-        const normCode = removeVietnameseTones(b.code);
-        return normTitle.includes(cleanQuery) || normAuthor.includes(cleanQuery) || normCode.includes(cleanQuery);
+        const idx = getBookSearchIndex(b);
+        return idx.title.includes(cleanQuery) || idx.author.includes(cleanQuery) || idx.code.includes(cleanQuery);
       });
 
       activeSuggestionsList = matchedBooks;
@@ -133,16 +143,16 @@
               </div>
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
-                  <span class="text-xs font-mono font-bold text-slate-500 bg-slate-100 px-1.5 py-0.2 rounded">${b.code}</span>
+                  <span class="text-xs font-mono font-bold text-slate-500 bg-slate-100 px-1.5 py-0.2 rounded">${escapeHtml(b.code)}</span>
                   ${isMatchedAuthor ? '<span class="text-[10px] font-bold uppercase tracking-wider text-amber-700 bg-amber-100 px-1.5 py-0.2 rounded">Khớp Tác Giả</span>' : ''}
                 </div>
                 <h4 class="font-bold text-slate-900 text-sm truncate mt-0.5">${titleHighlighted}</h4>
                 <p class="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5">
                   <span>Tác giả: <strong>${authorHighlighted}</strong></span>
                   <span>•</span>
-                  <span>${b.category}</span>
+                  <span>${escapeHtml(b.category)}</span>
                   <span>•</span>
-                  <span class="text-slate-600 font-medium">${b.shelf || 'Kệ A1'}</span>
+                  <span class="text-slate-600 font-medium">${escapeHtml(b.shelf || 'Kệ A1')}</span>
                 </p>
               </div>
             </div>
@@ -253,9 +263,9 @@
           <div class="flex items-center gap-1.5 sm:gap-2">
             <div class="text-right hidden sm:block">
               <span class="text-xs font-bold ${user.isStaff ? 'text-purple-700 bg-purple-50 border-purple-200' : 'text-indigo-700 bg-indigo-50 border-indigo-200'} border px-2 py-0.5 rounded-full">
-                ${user.isStaff ? (user.roleTitle || 'Thủ thư') : 'Quản trị trưởng (Admin)'}
+                ${escapeHtml(user.isStaff ? (user.roleTitle || 'Thủ thư') : 'Quản trị trưởng (Admin)')}
               </span>
-              <p class="text-xs font-semibold text-slate-800 mt-0.5 truncate max-w-[140px]">${user.fullName}</p>
+              <p class="text-xs font-semibold text-slate-800 mt-0.5 truncate max-w-[140px]">${escapeHtml(user.fullName)}</p>
             </div>
             ${user.isStaff ? `
               <button onclick="openStaffChangePasswordModal()" title="Đổi mật khẩu tài khoản thủ thư" class="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-bold flex items-center gap-1 transition">
@@ -275,8 +285,8 @@
         container.innerHTML = `
           <div class="flex items-center gap-1.5 sm:gap-2">
             <div onclick="switchView('reader-profile')" class="text-right cursor-pointer">
-              <span class="text-[11px] font-mono font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">${user.cardCode}</span>
-              <p class="text-xs font-semibold text-slate-800 mt-0.5 truncate max-w-[110px]">${user.fullName}</p>
+              <span class="text-[11px] font-mono font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">${escapeHtml(user.cardCode)}</span>
+              <p class="text-xs font-semibold text-slate-800 mt-0.5 truncate max-w-[110px]">${escapeHtml(user.fullName)}</p>
             </div>
             <button onclick="handleLogout()" title="Đăng xuất" class="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-700 text-xs font-semibold flex items-center gap-1 transition">
               <i class="ph-bold ph-sign-out text-sm sm:text-base"></i>

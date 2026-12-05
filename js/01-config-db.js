@@ -187,6 +187,24 @@
     let publicStatsCache = { totalBooks: 0, totalCopies: 0, totalReaders: 0, totalBorrows: 0, totalViews: 0 };
     let pendingSupaStaffAuth = null;
 
+    function getUsersByIdMap() {
+      const m = new Map();
+      const list = db?.users || [];
+      for (let i = 0; i < list.length; i++) {
+        m.set(Number(list[i].id), list[i]);
+      }
+      return m;
+    }
+
+    function getBooksByIdMap() {
+      const m = new Map();
+      const list = db?.books || [];
+      for (let i = 0; i < list.length; i++) {
+        m.set(Number(list[i].id), list[i]);
+      }
+      return m;
+    }
+
     function getSavedReaderCred() {
       try {
         try { localStorage.removeItem('SMARTLIB_READER_CRED'); } catch (e) {}

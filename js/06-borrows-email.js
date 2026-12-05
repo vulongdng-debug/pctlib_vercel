@@ -136,7 +136,7 @@ async function sendOverdueEmail(id) {
       if (matched.length === 0) {
         userSel.innerHTML = `<option value="">-- Không tìm thấy độc giả --</option>`;
       } else {
-        userSel.innerHTML = matched.map(u => `<option value="${u.id}">${u.cardCode} - ${u.fullName} (${u.group})</option>`).join('');
+        userSel.innerHTML = matched.map(u => `<option value="${u.id}">${escapeHtml(u.cardCode)} - ${escapeHtml(u.fullName)} (${escapeHtml(u.group)})</option>`).join('');
       }
     }
 
@@ -154,7 +154,7 @@ async function sendOverdueEmail(id) {
       if (matched.length === 0) {
         bookSel.innerHTML = `<option value="">-- Không tìm thấy sách còn trong kho --</option>`;
       } else {
-        bookSel.innerHTML = matched.map(b => `<option value="${b.id}">${b.code} - ${b.title} (Còn ${b.available})</option>`).join('');
+        bookSel.innerHTML = matched.map(b => `<option value="${b.id}">${escapeHtml(b.code)} - ${escapeHtml(b.title)} (Còn ${b.available})</option>`).join('');
       }
     }
 

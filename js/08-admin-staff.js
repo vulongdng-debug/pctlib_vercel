@@ -94,9 +94,9 @@
                 <i class="ph-bold ph-crown text-base"></i>
               </span>
               <div>
-                <p class="font-bold text-slate-900">${db.adminAccount.fullName || 'Thủ Thư Quản Trị'}</p>
+                <p class="font-bold text-slate-900">${escapeHtml(db.adminAccount.fullName || 'Thủ Thư Quản Trị')}</p>
                 <div class="flex items-center gap-1.5 mt-0.5">
-                  <span class="font-mono font-bold text-purple-700 text-xs bg-purple-100 px-1.5 py-0.2 rounded">${db.adminAccount.username || 'ADMIN'}</span>
+                  <span class="font-mono font-bold text-purple-700 text-xs bg-purple-100 px-1.5 py-0.2 rounded">${escapeHtml(db.adminAccount.username || 'ADMIN')}</span>
                   <span class="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.2 rounded-full">Quản Trị Trưởng (Toàn quyền)</span>
                 </div>
               </div>
@@ -104,7 +104,7 @@
           </td>
           <td class="py-3.5 px-4 text-xs text-slate-600">
             <div class="flex items-center gap-1 text-slate-700 font-medium">
-              <i class="ph ph-envelope-simple text-sm text-purple-600"></i> ${db.adminAccount.email || 'Chưa có email'}
+              <i class="ph ph-envelope-simple text-sm text-purple-600"></i> ${escapeHtml(db.adminAccount.email || 'Chưa có email')}
             </div>
             <div class="flex items-center gap-1 text-slate-500 mt-0.5">
               <i class="ph ph-shield-check text-sm text-emerald-600"></i> Bảo mật 2FA Email
@@ -147,20 +147,20 @@
                   <i class="ph-bold ph-user text-base"></i>
                 </span>
                 <div>
-                  <p class="font-bold text-slate-900">${s.fullName}</p>
+                  <p class="font-bold text-slate-900">${escapeHtml(s.fullName)}</p>
                   <div class="flex items-center gap-1.5 mt-0.5">
-                    <span class="font-mono font-bold text-slate-700 text-xs bg-slate-100 px-1.5 py-0.2 rounded">${s.username}</span>
-                    <span class="text-[10px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.2 rounded">${s.roleTitle || 'Thủ thư'}</span>
+                    <span class="font-mono font-bold text-slate-700 text-xs bg-slate-100 px-1.5 py-0.2 rounded">${escapeHtml(s.username)}</span>
+                    <span class="text-[10px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.2 rounded">${escapeHtml(s.roleTitle || 'Thủ thư')}</span>
                   </div>
                 </div>
               </div>
             </td>
             <td class="py-3.5 px-4 text-xs text-slate-600">
               <div class="flex items-center gap-1 text-slate-700">
-                <i class="ph ph-envelope-simple text-sm text-slate-400"></i> ${s.email || 'Chưa cập nhật email'}
+                <i class="ph ph-envelope-simple text-sm text-slate-400"></i> ${escapeHtml(s.email || 'Chưa cập nhật email')}
               </div>
               <div class="flex items-center gap-1 text-slate-500 mt-0.5">
-                <i class="ph ph-phone text-sm text-slate-400"></i> ${s.phone || '---'}
+                <i class="ph ph-phone text-sm text-slate-400"></i> ${escapeHtml(s.phone || '---')}
               </div>
             </td>
             <td class="py-3.5 px-4">

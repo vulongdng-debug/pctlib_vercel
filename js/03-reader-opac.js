@@ -70,10 +70,8 @@
       document.getElementById('featuredBooksGrid').innerHTML = featuredList.map(b => createBookCardHTML(b, true)).join('');
 
       const filtered = db.books.filter(b => {
-        const normTitle = removeVietnameseTones(b.title);
-        const normAuthor = removeVietnameseTones(b.author);
-        const normCode = removeVietnameseTones(b.code);
-        const matchQuery = cleanQ === '' || normTitle.includes(cleanQ) || normAuthor.includes(cleanQ) || normCode.includes(cleanQ);
+        const idx = getBookSearchIndex(b);
+        const matchQuery = cleanQ === '' || idx.title.includes(cleanQ) || idx.author.includes(cleanQ) || idx.code.includes(cleanQ);
         const matchCat = cat === 'ALL' || b.category === cat;
         const matchStatus = status === 'ALL' || (status === 'AVAILABLE' ? b.available > 0 : b.available <= 0);
         return matchQuery && matchCat && matchStatus;

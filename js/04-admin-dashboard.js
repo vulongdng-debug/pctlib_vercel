@@ -6,10 +6,13 @@
       const today = new Date();
       const currentMonthStr = today.toISOString().slice(0, 7);
 
+      const usersMap = getUsersByIdMap();
+      const booksMap = getBooksByIdMap();
+
       const filteredBorrows = db.borrows.filter(b => {
         if (period === 'CURRENT_YEAR' && currentYear !== 'ALL') return (b.schoolYear || '2026-2027') === currentYear;
         if (period === 'THIS_MONTH') return b.borrowDate && b.borrowDate.startsWith(currentMonthStr);
-        if (period === 'OVERDUE_ONLY') return isOverdue(b);
+        if (period === 'OVERDUE_ONLY') return isOverdue(b, usersMap);
         return true;
       });
 
@@ -44,7 +47,7 @@
       // Top Sách
       const bookBorrowMap = {};
       filteredBorrows.forEach(b => { bookBorrowMap[b.bookId] = (bookBorrowMap[b.bookId] || 0) + 1; });
-      const topBooks = Object.keys(bookBorrowMap).map(id => ({ book: db.books.find(x => x.id == id), count: bookBorrowMap[id] })).filter(x => x.book).sort((a, b) => b.count - a.count).slice(0, 5);
+      const topBooks = Object.keys(bookBorrowMap).map(id => ({ book: booksMap.get(Number(id)), count: bookBorrowMap[id] })).filter(x => x.book).sort((a, b) => b.count - a.count).slice(0, 5);
       const maxBookCount = topBooks.length > 0 ? topBooks[0].count : 1;
       const topBooksContainer = document.getElementById('statTopBooksList');
       if (topBooksContainer) {
@@ -52,7 +55,7 @@
           <div class="py-2.5 flex items-center justify-between gap-3 text-xs">
             <div class="flex items-center gap-2.5 min-w-0">
               <span class="w-6 h-6 rounded-lg ${idx === 0 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-500'} flex items-center justify-center font-bold text-xs shrink-0">${idx + 1}</span>
-              <div class="min-w-0"><p class="font-bold text-slate-900 truncate">${item.book.title}</p><p class="text-[11px] text-slate-500">${item.book.author} • <span class="text-blue-700 font-mono">${item.book.code}</span></p></div>
+              <div class="min-w-0"><p class="font-bold text-slate-900 truncate">${escapeHtml(item.book.title)}</p><p class="text-[11px] text-slate-500">${escapeHtml(item.book.author)} • <span class="text-blue-700 font-mono">${escapeHtml(item.book.code)}</span></p></div>
             </div>
             <div class="text-right shrink-0 w-28"><span class="font-bold text-blue-700 text-xs">${item.count} lượt</span><div class="w-full bg-slate-100 h-1.5 rounded-full mt-1 overflow-hidden"><div class="bg-blue-600 h-full rounded-full" style="width: ${Math.round((item.count/maxBookCount)*100)}%"></div></div></div>
           </div>
@@ -62,7 +65,7 @@
       // Top Bạn Đọc
       const userBorrowMap = {};
       filteredBorrows.forEach(b => { userBorrowMap[b.userId] = (userBorrowMap[b.userId] || 0) + 1; });
-      const topUsers = Object.keys(userBorrowMap).map(id => ({ user: db.users.find(u => u.id == id), count: userBorrowMap[id] })).filter(x => x.user).sort((a, b) => b.count - a.count).slice(0, 5);
+      const topUsers = Object.keys(userBorrowMap).map(id => ({ user: usersMap.get(Number(id)), count: userBorrowMap[id] })).filter(x => x.user).sort((a, b) => b.count - a.count).slice(0, 5);
       const maxUserCount = topUsers.length > 0 ? topUsers[0].count : 1;
       const topUsersContainer = document.getElementById('statTopReadersList');
       if (topUsersContainer) {
@@ -70,7 +73,7 @@
           <div class="py-2.5 flex items-center justify-between gap-3 text-xs">
             <div class="flex items-center gap-2.5 min-w-0">
               <span class="w-6 h-6 flex items-center justify-center font-bold text-sm shrink-0">${idx === 0 ? '🥇' : (idx === 1 ? '🥈' : (idx === 2 ? '🥉' : `#${idx + 1}`))}</span>
-              <div class="min-w-0"><p class="font-bold text-slate-900 truncate">${item.user.fullName}</p><p class="text-[11px] text-slate-500">Lớp: <strong>${item.user.group}</strong> • Mã: <span class="font-mono text-indigo-700">${item.user.cardCode}</span></p></div>
+              <div class="min-w-0"><p class="font-bold text-slate-900 truncate">${escapeHtml(item.user.fullName)}</p><p class="text-[11px] text-slate-500">Lớp: <strong>${escapeHtml(item.user.group)}</strong> • Mã: <span class="font-mono text-indigo-700">${escapeHtml(item.user.cardCode)}</span></p></div>
             </div>
             <div class="text-right shrink-0 w-28"><span class="font-bold text-indigo-700 text-xs">${item.count} cuốn</span><div class="w-full bg-slate-100 h-1.5 rounded-full mt-1 overflow-hidden"><div class="bg-indigo-600 h-full rounded-full" style="width: ${Math.round((item.count/maxUserCount)*100)}%"></div></div></div>
           </div>
@@ -79,18 +82,18 @@
 
       // Thể loại & Khối lớp
       const catCountMap = {};
-      filteredBorrows.forEach(b => { const bk = db.books.find(x => x.id === b.bookId); const cat = bk ? bk.category : 'Khác'; catCountMap[cat] = (catCountMap[cat] || 0) + 1; });
+      filteredBorrows.forEach(b => { const bk = booksMap.get(Number(b.bookId)); const cat = bk ? bk.category : 'Khác'; catCountMap[cat] = (catCountMap[cat] || 0) + 1; });
       const catTotal = Object.values(catCountMap).reduce((s, v) => s + v, 0) || 1;
       const catContainer = document.getElementById('statCategoryBars');
       if (catContainer) {
         catContainer.innerHTML = Object.keys(catCountMap).sort((a,b)=>catCountMap[b]-catCountMap[a]).map(cat => `
-          <div><div class="flex items-center justify-between text-xs font-semibold mb-1"><span class="text-slate-700">${cat}</span><span class="text-indigo-700 font-bold">${catCountMap[cat]} lượt (${Math.round((catCountMap[cat]/catTotal)*100)}%)</span></div><div class="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden"><div class="bg-indigo-600 h-full rounded-full" style="width: ${Math.round((catCountMap[cat]/catTotal)*100)}%"></div></div></div>
+          <div><div class="flex items-center justify-between text-xs font-semibold mb-1"><span class="text-slate-700">${escapeHtml(cat)}</span><span class="text-indigo-700 font-bold">${catCountMap[cat]} lượt (${Math.round((catCountMap[cat]/catTotal)*100)}%)</span></div><div class="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden"><div class="bg-indigo-600 h-full rounded-full" style="width: ${Math.round((catCountMap[cat]/catTotal)*100)}%"></div></div></div>
         `).join('');
       }
 
       const gradeCountMap = { 'Khối 10': 0, 'Khối 11': 0, 'Khối 12': 0, 'Giáo viên': 0, 'Khác': 0 };
       filteredBorrows.forEach(b => {
-        const u = db.users.find(x => x.id === b.userId);
+        const u = usersMap.get(Number(b.userId));
         const grp = u ? (u.group || '') : '';
         if (/^10/.test(grp)) gradeCountMap['Khối 10']++;
         else if (/^11/.test(grp)) gradeCountMap['Khối 11']++;
@@ -107,20 +110,20 @@
       }
 
       // Danh sách quá hạn
-      const overdueList = db.borrows.filter(b => isOverdue(b));
+      const overdueList = db.borrows.filter(b => isOverdue(b, usersMap));
       const badgeOverdue = document.getElementById('statOverdueBadgeCount');
       if (badgeOverdue) badgeOverdue.textContent = `${overdueList.length} phiếu quá hạn`;
       const tbodyOverdue = document.getElementById('statOverdueTableBody');
       if (tbodyOverdue) {
         tbodyOverdue.innerHTML = overdueList.length === 0 ? '<tr><td colspan="7" class="py-8 text-center text-xs text-emerald-700 font-medium">Tuyệt vời! Hiện không có cuốn sách nào bị trễ hạn hoàn trả.</td></tr>' : overdueList.map(b => {
-          const u = db.users.find(x => x.id === b.userId) || { fullName: 'Đã xóa', cardCode: '---', group: '---' };
-          const bk = db.books.find(x => x.id === b.bookId) || { title: 'Đã xóa', code: '---' };
+          const u = usersMap.get(Number(b.userId)) || { fullName: 'Đã xóa', cardCode: '---', group: '---' };
+          const bk = booksMap.get(Number(b.bookId)) || { title: 'Đã xóa', code: '---' };
           const dueDays = Math.max(1, Math.floor((new Date() - new Date(b.dueDate)) / (1000 * 60 * 60 * 24)));
           return `
             <tr class="hover:bg-rose-50/50 text-xs">
-              <td class="py-3 px-4 font-mono font-bold text-rose-700">${b.ticketCode}</td>
-              <td class="py-3 px-4"><p class="font-bold text-slate-800">${u.fullName}</p><p class="text-[11px] text-slate-500">Lớp: ${u.group} • Mã: ${u.cardCode}</p></td>
-              <td class="py-3 px-4"><p class="font-semibold text-slate-900">${bk.title}</p><p class="text-[11px] font-mono text-slate-400">${bk.code}</p></td>
+              <td class="py-3 px-4 font-mono font-bold text-rose-700">${escapeHtml(b.ticketCode)}</td>
+              <td class="py-3 px-4"><p class="font-bold text-slate-800">${escapeHtml(u.fullName)}</p><p class="text-[11px] text-slate-500">Lớp: ${escapeHtml(u.group)} • Mã: ${escapeHtml(u.cardCode)}</p></td>
+              <td class="py-3 px-4"><p class="font-semibold text-slate-900">${escapeHtml(bk.title)}</p><p class="text-[11px] font-mono text-slate-400">${escapeHtml(bk.code)}</p></td>
               <td class="py-3 px-4 text-slate-600">${b.borrowDate} → <strong class="text-rose-700">${b.dueDate}</strong></td>
               <td class="py-3 px-4 text-center font-bold text-rose-600">Trễ ${dueDays} ngày</td>
               <td class="py-3 px-4 font-semibold text-rose-700">Quá hạn trả</td>
@@ -233,7 +236,8 @@
       
       const activeBorrows = activeBorrowsList.filter(b => b.status === 'borrowing' || b.status === 'pending').length;
       const pendingBorrows = activeBorrowsList.filter(b => b.status === 'pending').length;
-      const overdueBorrows = activeBorrowsList.filter(b => isOverdue(b)).length;
+      const usersMap = getUsersByIdMap();
+      const overdueBorrows = activeBorrowsList.filter(b => isOverdue(b, usersMap)).length;
       const totalFine = activeBorrowsList.reduce((sum, b) => sum + calculateFine(b), 0);
 
       document.getElementById('statTotalBooks').textContent = `${totalTitles} / ${totalCopies}`;
@@ -287,13 +291,13 @@
             <td class="py-3.5 px-3 text-center">
               <input type="checkbox" class="admin-book-chk w-4 h-4 rounded text-blue-600 border-slate-300 focus:ring-blue-500 cursor-pointer" value="${b.id}" onchange="toggleAdminBookSelect(${b.id}, this.checked)" ${isChecked ? 'checked' : ''} />
             </td>
-            <td class="py-3.5 px-4 font-mono font-bold text-xs text-blue-700">${b.code}</td>
+            <td class="py-3.5 px-4 font-mono font-bold text-xs text-blue-700">${escapeHtml(b.code)}</td>
             <td class="py-3.5 px-4">
-              <p class="font-semibold text-slate-800">${b.title}</p>
-              <p class="text-xs text-slate-500">${b.author} ${b.publisher ? '• ' + b.publisher : ''}</p>
+              <p class="font-semibold text-slate-800">${escapeHtml(b.title)}</p>
+              <p class="text-xs text-slate-500">${escapeHtml(b.author)} ${b.publisher ? '• ' + escapeHtml(b.publisher) : ''}</p>
             </td>
-            <td class="py-3.5 px-4 text-xs font-medium text-slate-600">${b.category}</td>
-            <td class="py-3.5 px-4 text-xs text-slate-600">${b.shelf || '---'}</td>
+            <td class="py-3.5 px-4 text-xs font-medium text-slate-600">${escapeHtml(b.category)}</td>
+            <td class="py-3.5 px-4 text-xs text-slate-600">${escapeHtml(b.shelf || '---')}</td>
             <td class="py-3.5 px-4 text-center font-bold text-xs ${b.available > 0 ? 'text-emerald-600' : 'text-rose-600'}">${b.available} / ${b.total}</td>
             <td class="py-3.5 px-4 text-right space-x-2">
               <button onclick="openBookModal(${b.id})" class="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-600 text-xs font-semibold hover:bg-blue-100">Sửa</button>
@@ -676,14 +680,14 @@
             <td class="py-3.5 px-3 text-center">
               <input type="checkbox" class="admin-user-chk w-4 h-4 rounded text-blue-600 border-slate-300 focus:ring-blue-500 cursor-pointer" value="${u.id}" onchange="toggleAdminUserSelect(${u.id}, this.checked)" ${isChecked ? 'checked' : ''} />
             </td>
-            <td class="py-3.5 px-4 font-mono font-bold text-xs ${isTeacher ? 'text-purple-700' : 'text-blue-700'}">${u.cardCode}</td>
+            <td class="py-3.5 px-4 font-mono font-bold text-xs ${isTeacher ? 'text-purple-700' : 'text-blue-700'}">${escapeHtml(u.cardCode)}</td>
             <td class="py-3.5 px-4">
-              <p class="font-bold text-slate-900">${u.fullName}</p>
+              <p class="font-bold text-slate-900">${escapeHtml(u.fullName)}</p>
               <div class="flex flex-wrap items-center gap-1.5 mt-0.5 text-[11px] text-slate-500 font-medium">
                 <span class="font-mono text-slate-400">${isTeacher ? 'Giáo viên' : 'Học sinh'}</span>
                 ${(u.gender || u.birthDate) ? `
-                  <span>• <strong class="${u.gender === 'Nữ' ? 'text-pink-600' : 'text-blue-600'}">${u.gender || 'Nam'}</strong></span>
-                  ${u.birthDate ? `<span class="text-slate-500 font-mono">• NS: ${formatBirthDate(u.birthDate)}</span>` : ''}
+                  <span>• <strong class="${u.gender === 'Nữ' ? 'text-pink-600' : 'text-blue-600'}">${escapeHtml(u.gender || 'Nam')}</strong></span>
+                  ${u.birthDate ? `<span class="text-slate-500 font-mono">• NS: ${escapeHtml(formatBirthDate(u.birthDate))}</span>` : ''}
                 ` : ''}
               </div>
             </td>
@@ -693,16 +697,16 @@
                 : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">🎓 Học sinh</span>`
               }
               <span class="font-bold text-slate-800 block text-xs mt-1">
-                ${isTeacher ? `Tổ ${u.group}` : `Lớp ${(currentYear !== 'ALL' && u.classesHistory && u.classesHistory[currentYear]) || u.group}`}
+                ${escapeHtml(isTeacher ? `Tổ ${u.group}` : `Lớp ${(currentYear !== 'ALL' && u.classesHistory && u.classesHistory[currentYear]) || u.group}`)}
               </span>
-              <span class="text-[10px] text-slate-400 block">${currentYear !== 'ALL' ? currentYear : (u.schoolYear || '2026-2027')}</span>
+              <span class="text-[10px] text-slate-400 block">${escapeHtml(currentYear !== 'ALL' ? currentYear : (u.schoolYear || '2026-2027'))}</span>
             </td>
             <td class="py-3.5 px-4 text-xs text-slate-600">
               <div class="flex items-center gap-1.5 text-blue-600 font-medium">
-                <i class="ph ph-envelope-simple text-sm"></i> ${u.email || '<span class="text-slate-400">Chưa có email</span>'}
+                <i class="ph ph-envelope-simple text-sm"></i> ${u.email ? escapeHtml(u.email) : '<span class="text-slate-400">Chưa có email</span>'}
               </div>
               <div class="flex items-center gap-1.5 text-slate-500 mt-0.5">
-                <i class="ph ph-phone text-sm"></i> ${u.phone || '<span class="text-slate-400">---</span>'}
+                <i class="ph ph-phone text-sm"></i> ${u.phone ? escapeHtml(u.phone) : '<span class="text-slate-400">---</span>'}
               </div>
             </td>
             <td class="py-3.5 px-4">
@@ -784,15 +788,18 @@
       if (q === 'null' || q === 'undefined') q = '';
       const currentYear = db.currentSchoolYear || '2026-2027';
 
+      const usersMap = getUsersByIdMap();
+      const booksMap = getBooksByIdMap();
+
       return db.borrows.filter(b => {
         const matchYear = currentYear === 'ALL' || (b.schoolYear || '2026-2027') === currentYear;
         if (!matchYear) return false;
         if (filter !== 'ALL') {
-          if (filter === 'overdue' && !isOverdue(b)) return false;
+          if (filter === 'overdue' && !isOverdue(b, usersMap)) return false;
           if (filter !== 'overdue' && b.status !== filter) return false;
         }
 
-        const user = db.users.find(u => u.id === b.userId);
+        const user = usersMap.get(Number(b.userId));
         if (target !== 'ALL' || groupVal !== 'ALL') {
           if (!user) return false;
           const isTeacher = getUserType(user) === 'teacher';
@@ -804,7 +811,7 @@
 
         if (!q) return true;
         const uObj = user || {};
-        const book = db.books.find(x => x.id === b.bookId) || {};
+        const book = booksMap.get(Number(b.bookId)) || {};
         return String(b.ticketCode || '').toLowerCase().includes(q) ||
                String(uObj.fullName || '').toLowerCase().includes(q) ||
                String(uObj.cardCode || '').toLowerCase().includes(q) ||
@@ -817,10 +824,12 @@
     function renderAdminBorrows() {
       populateBorrowGroupFilter(false);
       const list = getFilteredAdminBorrows();
+      const usersMap = getUsersByIdMap();
+      const booksMap = getBooksByIdMap();
       document.getElementById('adminBorrowTableBody').innerHTML = list.map(b => {
-        const user = db.users.find(u => u.id === b.userId) || { fullName: 'Độc giả đã xóa', cardCode: '---' };
-        const book = db.books.find(x => x.id === b.bookId) || { title: 'Sách đã xóa', code: '---' };
-        const overdueDays = getOverdueDays(b);
+        const user = usersMap.get(Number(b.userId)) || { fullName: 'Độc giả đã xóa', cardCode: '---' };
+        const book = booksMap.get(Number(b.bookId)) || { title: 'Sách đã xóa', code: '---' };
+        const overdueDays = getOverdueDays(b, usersMap);
         const fine = calculateFine(b);
 
         let statusBadge = '';
@@ -856,17 +865,17 @@
           <tr class="hover:bg-slate-50">
             <td class="py-3.5 px-4">
               <button onclick="openBorrowDetailModal(${b.id})" class="font-mono font-bold text-xs text-blue-600 hover:text-blue-800 hover:underline flex items-center gap-1" title="Nhấp để xem chi tiết phiếu mượn">
-                ${b.ticketCode} <i class="ph ph-arrow-square-out text-sm"></i>
+                ${escapeHtml(b.ticketCode)} <i class="ph ph-arrow-square-out text-sm"></i>
               </button>
-              <span class="block text-[10px] text-slate-400 font-normal">${b.schoolYear || '2026-2027'}</span>
+              <span class="block text-[10px] text-slate-400 font-normal">${escapeHtml(b.schoolYear || '2026-2027')}</span>
             </td>
             <td class="py-3.5 px-4">
-              <p class="font-semibold text-slate-800">${user.fullName}</p>
-              <span class="text-xs font-mono text-indigo-600">${user.cardCode}</span>
+              <p class="font-semibold text-slate-800">${escapeHtml(user.fullName)}</p>
+              <span class="text-xs font-mono text-indigo-600">${escapeHtml(user.cardCode)}</span>
             </td>
             <td class="py-3.5 px-4">
-              <p class="font-medium text-slate-800">${book.title}</p>
-              <span class="text-xs font-mono text-slate-400">${book.code}</span>
+              <p class="font-medium text-slate-800">${escapeHtml(book.title)}</p>
+              <span class="text-xs font-mono text-slate-400">${escapeHtml(book.code)}</span>
             </td>
             <td class="py-3.5 px-4 text-xs text-slate-600">${b.borrowDate} → <strong>${b.dueDate}</strong></td>
             <td class="py-3.5 px-4">${statusBadge}</td>

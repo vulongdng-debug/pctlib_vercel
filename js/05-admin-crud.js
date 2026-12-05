@@ -32,15 +32,15 @@
 
       // Thông tin bạn đọc
       document.getElementById('detailBorrowUserName').textContent = user.fullName + (isTeacher ? ' (Giáo viên)' : ' (Học sinh)');
-      document.getElementById('detailBorrowUserGroup').innerHTML = `${isTeacher ? 'Tổ bộ môn:' : 'Lớp:'} <strong>${user.group || '---'}</strong>`;
-      document.getElementById('detailBorrowUserCard').innerHTML = `Mã số thẻ: <strong class="text-indigo-700 font-mono">${user.cardCode}</strong>`;
+      document.getElementById('detailBorrowUserGroup').innerHTML = `${isTeacher ? 'Tổ bộ môn:' : 'Lớp:'} <strong>${escapeHtml(user.group || '---')}</strong>`;
+      document.getElementById('detailBorrowUserCard').innerHTML = `Mã số thẻ: <strong class="text-indigo-700 font-mono">${escapeHtml(user.cardCode)}</strong>`;
       document.getElementById('detailBorrowUserContact').textContent = `${user.email || 'Chưa có email'} ${user.phone ? '• ' + user.phone : ''}`;
 
       // Thông tin sách
       document.getElementById('detailBorrowBookTitle').textContent = book.title;
-      document.getElementById('detailBorrowBookCode').innerHTML = `Mã sách: <strong class="text-blue-700 font-mono">${book.code}</strong>`;
+      document.getElementById('detailBorrowBookCode').innerHTML = `Mã sách: <strong class="text-blue-700 font-mono">${escapeHtml(book.code)}</strong>`;
       document.getElementById('detailBorrowBookCategory').textContent = `Thể loại: ${book.category || '---'}`;
-      document.getElementById('detailBorrowBookShelf').innerHTML = `Vị trí kệ: <strong>${book.shelf || 'Chưa xếp kệ'}</strong>`;
+      document.getElementById('detailBorrowBookShelf').innerHTML = `Vị trí kệ: <strong>${escapeHtml(book.shelf || 'Chưa xếp kệ')}</strong>`;
 
       // Thời gian
       document.getElementById('detailBorrowDate').textContent = b.borrowDate || '---';

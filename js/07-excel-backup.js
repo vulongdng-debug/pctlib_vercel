@@ -323,9 +323,11 @@
          return;
      }
 
+   const usersMap = getUsersByIdMap();
+   const booksMap = getBooksByIdMap();
    const rows = list.map((b, idx) => {
-     const user = db.users.find(u => u.id === b.userId) || {};
-     const book = db.books.find(x => x.id === b.bookId) || {};
+     const user = usersMap.get(Number(b.userId)) || {};
+     const book = booksMap.get(Number(b.bookId)) || {};
      const statusLabel = b.status === 'pending' ? 'Chờ duyệt Online' : (b.status === 'returned' ? `Đã trả (${b.returnDate || ''})` : (isOverdue(b) ? 'Quá hạn' : 'Đang mượn'));
      return {
        'STT': idx + 1,
@@ -439,6 +441,10 @@
         let count = 0;
         let updated = 0;
         const changedMap = new Map();
+        const usersByCardMap = new Map();
+        db.users.forEach((u, i) => {
+          usersByCardMap.set(String(u.cardCode || '').toUpperCase(), i);
+        });
 
         rows.forEach((r, idx) => {
           const cardCode = String(r.MaThe || r.CardCode || r['Mã thẻ'] || r['Mã Thẻ'] || r['Mã thẻ / Username'] || r['Mã học sinh'] || '').trim().toUpperCase();
@@ -468,7 +474,7 @@
             }
           }
 
-          const existingIdx = db.users.findIndex(u => String(u.cardCode).toUpperCase() === cardCode);
+          const existingIdx = usersByCardMap.has(cardCode) ? usersByCardMap.get(cardCode) : -1;
           if (existingIdx > -1) {
             const u = db.users[existingIdx];
             const shouldResetPass = cleanPass !== '123456' || isDefaultReaderPassword(u.password);
